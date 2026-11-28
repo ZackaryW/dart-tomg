@@ -1,29 +1,27 @@
 ## 0.3.0
 
-- **Breaking change:** `tomgen` limits its public entry point to the builder, `TomgenApp`, and
-  `TomgenException`. Previously re-exported implementation types are removed.
-- **Breaking change:** `TomgenApp` now creates its own generator and initializer.
-  Omit the `generator:` and `initializer:` named arguments when upgrading.
-- **Breaking change:** Generated code requires `tomg: ^0.3.0`. Upgrade both packages together and
-  regenerate model libraries and registry parts with `dart run tomgen build`.
-
-- `tomg`: custom obfuscation salts, salt-aware decoding, and dependency-free
-  structural list equality and hashing.
-- `tomgen`: watch mode, Dart-define configuration, nested decoded companions,
-  and value semantics and lint suppression for generated models.
-
-- Admit compatible build 4.x and 5.x toolchains, with normal minimum-version
-  constraints verified in both the workspace and isolated consumers.
-- Complete public API documentation, add runnable examples, and exclude
-  development files from package archives.
-
-- Generated models now compare by field value, including lists, which affects
-  sets, map keys, and state comparisons. Changing an effective salt requires
-  regenerating configuration and migrating cached ciphertext and encoded keys.
-
-- See the [tomg release notes](tomg/CHANGELOG.md) and
-  [tomgen release notes](tomgen/CHANGELOG.md) for package-specific changes and
-  migration details.
+- **Breaking change** — The public `tomgen` entry point exports the builder,
+  `TomgenApp`, and `TomgenException`. Remove the `generator:` and `initializer:`
+  arguments from `TomgenApp` calls.
+- **Breaking change** — Generated code requires `tomg: ^0.3.0`. For checked-in
+  TOML-first models, run `dart run tomgen generate` then `dart run tomgen clean` with
+  the old generator and matching inputs. Upgrade both packages to 0.3.0, then run
+  `dart run tomgen build`.
+- Configure obfuscation salts per registry or field. Migrate cached ciphertext and
+  encoded keys before switching salts. JavaScript now decodes native-generated
+  negative and wide integer keys consistently.
+- Generate decoded companions for nested models and encode obfuscated constructor
+  defaults. Registries sharing a nested model in one library must use compatible
+  field salts.
+- Generated models compare and hash by field value, including list contents and
+  fields named `other`. This affects sets, map keys, and state comparisons.
+- Use Dart defines for supported configuration values and `tomgen watch` for registry
+  rebuilds. Generated files suppress lints.
+- Support compatible build 4.x and 5.x toolchains. Both packages include documented
+  public APIs and runnable examples and exclude development files from their
+  archives.
+- See the [runtime release notes](tomg/CHANGELOG.md) and [generator release
+  notes](tomgen/CHANGELOG.md) for package-specific changes.
 
 ## 0.2.1
 

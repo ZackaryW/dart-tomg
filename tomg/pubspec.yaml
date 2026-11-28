@@ -1,8 +1,5 @@
 name: tomg
-description: >-
-  Runtime for dart-tomg: annotations, the Obfuscated<D> interface, and the
-  reversible codec behind .deobf. Generated code from tomgen depends on this
-  at build time; apps depend on it at runtime.
+description: Runtime annotations, scalar decoding, and a reversible obfuscation codec for typed Dart registries generated from TOML by tomgen.
 version: 0.3.0
 repository: https://github.com/ZackaryW/dart-tomg/tree/main/tomg
 issue_tracker: https://github.com/ZackaryW/dart-tomg/issues

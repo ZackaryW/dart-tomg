@@ -1,24 +1,20 @@
 ## 0.3.0
 
-- Optional `salt` arguments on `TomgRegistry` and `Obfus` annotations.
-- Salt-aware string, integer, and double codec operations and scalar
-  `.decode(salt: ...)` extension methods.
-- Public `tomgEquals` and `tomgHash` helpers for recursive list value equality
-  and hashing, including nullable values, without additional dependencies.
-
-- Preserve the exact existing ciphertext format when salt is zero. Existing
-  codec calls and `.deobf` extension getters continue using zero salt.
-- Complete public API documentation and exclude tests and analyzer configuration
-  from the published archive.
-
-- Use the same effective salt for encoding and decoding. Salt is not embedded
-  in ciphertext; custom-salt values require `.decode(salt: ...)` rather than
-  the zero-salt `.deobf` getter.
-- Changing an effective salt changes stored ciphertext and encoded registry
-  keys. Regenerate configuration and migrate or invalidate any persisted encoded
-  values before switching salts. Existing persisted values need their original
-  salt to decode.
-- Salts diversify reversible obfuscation; they are not secret encryption keys.
+- Set a registry-wide `TomgRegistry.salt` or override it on a scalar field with
+  `Obfus.salt`. String, integer, and double codec methods accept a `salt:` argument.
+- Decode custom-salt ciphertext with `.decode(salt: ...)` using the original salt.
+  Existing calls and `.deobf` getters use zero salt and preserve the existing native
+  ciphertext format.
+- Preserve the sign and upper bits of native-generated integer ciphertext on
+  JavaScript, including obfuscated registry keys. Web callers can round-trip integers
+  in JavaScript’s safe integer range. If an older web client persisted truncated
+  keys, rebuild those keys from their original plaintext.
+- Migrate or invalidate persisted ciphertext and encoded keys before switching salts.
+  Salts diversify reversible obfuscation and ship with the application.
+- Use `tomgEquals` and `tomgHash` for recursive list equality and hashing, including
+  nullable values, without additional dependencies.
+- Document the public runtime API and exclude tests and analyzer configuration from
+  the package archive.
 
 ## 0.2.0
 

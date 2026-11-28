@@ -1,51 +1,45 @@
 ## 0.3.0
 
-- **Breaking change:** `package:tomgen/tomgen.dart` now exports only the builder, `TomgenApp`, and
-  `TomgenException`. Code relying on the previously re-exported implementation
-  types must migrate to the supported public APIs.
-- **Breaking change:** Remove `generator:` and `initializer:` from calls to
-  `TomgenApp`. The dispatcher creates both services. Use `workingDirectory:`
-  to select a project and `processRunner:` to customize the build_runner invocation.
-- **Breaking change:** Generated code now requires `tomg: ^0.3.0`. Upgrade both packages and regenerate
-  model libraries and registry parts with `dart run tomgen build`.
-
-- `tomgen watch`: generate model libraries once, then launch `build_runner watch`
-  with forwarded arguments, standard I/O, and the child process exit status.
-- Structural `==`, `hashCode`, and `toString()` on generated root and nested
-  models, including recursive list equality and hashing.
-- `$?VAR` and `$?VAR=default` references that emit Dart compile-time environment
-  expressions for non-key, non-obfuscated strings, integers, booleans, and
-  their list items. Dart defines can change these values without regeneration.
-- Nested scalar obfuscation, dotted metadata paths, and recursive decoded
-  companions for nullable objects and model lists.
-- Registry salts, field salt overrides, and validation that TOML metadata and
-  annotation salts agree. Effective salt is field, then registry, then zero.
-- A runnable package example demonstrating the public CLI runner.
-
-- Support `build >=4.0.4 <6.0.0`, admitting compatible build 4.x and 5.x stacks.
-- Broaden development tooling to `build_runner >=2.15.0 <3.0.0` and
-  `build_test >=3.5.15 <4.0.0`. Verify the minimum stack through normal exact
-  constraints shared by isolated consumers, preserving transitive compatibility.
-- Emit `// ignore_for_file: type=lint` in generated models and part output.
-- Exclude tests and analyzer configuration from the published archive.
-
-- Upgrade `tomg` together with `tomgen`, then regenerate both model libraries
-  and registry parts with `dart run tomgen build`.
-- Generated models now compare by field value. Sets, map keys, and state
-  comparisons therefore use structural equality, including list contents.
-- Imports that relied on internal implementation types being re-exported by
-  `package:tomgen/tomgen.dart` must use the supported public APIs. Libraries
-  under `lib/src/` remain implementation details.
-- All-string TOML fields remain `String`, even when a reference contains a
-  numeric-looking default. Supply numeric or boolean evidence in another row
-  or a `g.toml` default to infer the corresponding type.
-- Compile-time references reject keys, obfuscated fields, enums, doubles, and
-  malformed defaults. Existing build-time `$VAR` references remain supported.
-- Re-run phase-one generation after structural TOML changes; `tomgen watch`
-  starts phase one once before watching phase-two inputs.
-- Before changing an effective salt, regenerate configuration and migrate any
-  cached ciphertext or encoded keys. Automatic salt rotation and persisted-data
-  migration are not provided.
+- **Breaking change** — `package:tomgen/tomgen.dart` now exports only the builder,
+  `TomgenApp`, and `TomgenException`. Migrate imports that relied on previously
+  exported implementation types to those public APIs.
+- **Breaking change** — Remove `generator:` and `initializer:` from `TomgenApp`
+  calls. The dispatcher creates both services. Use `workingDirectory:` to select a
+  project and `processRunner:` to customize the build_runner invocation.
+- **Breaking change** — Generated code requires `tomg: ^0.3.0`. For a checkout with
+  checked-in TOML-first models, start with unedited models and matching TOML,
+  configuration, and build-time environment. With the old generator, run
+  `dart run tomgen generate` to establish ownership, then `dart run tomgen clean` to
+  remove those models. Upgrade both packages to 0.3.0 and run `dart run tomgen build`
+  to regenerate models and registry parts. Model-first projects can upgrade both
+  packages and rebuild directly.
+- Run `tomgen watch` to generate models once and launch `build_runner watch` with
+  forwarded arguments, standard I/O, and exit status. Rerun phase-one generation
+  after structural TOML changes.
+- Generated root and nested models implement structural `==`, `hashCode`, and
+  `toString()`. Sets, map keys, and state comparisons use field values, including
+  list contents and fields named `other`.
+- Use `$?VAR` and `$?VAR=default` for Dart defines on non-key, non-obfuscated
+  strings, integers, booleans, and their list items. All-string fields stay strings
+  unless another row or a `g.toml` default supplies type evidence. Unsupported fields
+  and malformed defaults fail generation. Existing build-time `$VAR` references
+  remain supported.
+- Obfuscate nested scalar fields with dotted metadata paths. Decoded companions
+  support nullable objects and model lists. TOML-first constructor defaults for
+  obfuscated fields use the field’s effective salt.
+- Set salts per registry or override them per field. TOML and annotation salts must
+  agree. Regenerate and migrate cached ciphertext or encoded keys before switching
+  salts.
+- Registries in the same Dart library reuse the decoded companion for a shared model
+  when its fields use the same effective salts. Conflicting decoders produce a build
+  error identifying both registries.
+- Support `build >=4.0.4 <6.0.0`, `build_runner >=2.15.0 <3.0.0`, and
+  `build_test >=3.5.15 <4.0.0`. CI tests the minimum supported stack in the
+  workspace and isolated consumers.
+- Emit `// ignore_for_file: type=lint` in generated model libraries and registry
+  parts.
+- Document the builder, include a runnable CLI example, and exclude tests and
+  analyzer configuration from the package archive.
 
 ## 0.2.1
 
