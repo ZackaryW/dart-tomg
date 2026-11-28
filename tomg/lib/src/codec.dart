@@ -12,11 +12,11 @@ import 'dart:typed_data';
 ///
 /// Encoding is deterministic for a given salt: equal plaintext and salt yield
 /// equal ciphertext, so fields encoded with that salt can be compared without
-/// decoding either one first. Changing the salt changes the ciphertext.
+/// decoding either one first. Different salts can produce the same ciphertext
+/// for short strings that use only part of the keystream.
 ///
-/// All operations stay within 32-bit integer arithmetic so behavior is
-/// identical across every Dart backend (VM, dart2js, dart2wasm, AOT), not
-/// just the ones with native 64-bit ints.
+/// Integer encoding changes only the low 32 bits. Web consumers should use
+/// integers within JavaScript's safe integer range.
 abstract final class TomgCodec {
   static const List<int> _keystream = <int>[
     0x5A,
@@ -58,8 +58,12 @@ abstract final class TomgCodec {
   /// Encodes [value] to an opaque ciphertext int. Reversed by [decodeInt].
   ///
   /// XOR is its own inverse, so encode and decode are the same operation.
-  static int encodeInt(int value, {int salt = 0}) =>
-      value ^ (_intKey ^ (salt & 0xFFFFFFFF));
+  static int encodeInt(int value, {int salt = 0}) {
+    final low = value & 0xFFFFFFFF;
+    final mask = _intKey ^ (salt & 0xFFFFFFFF);
+    // Web bitwise operators truncate to 32 bits. Restore the signed high part.
+    return (value - low) + (low ^ mask);
+  }
 
   /// Decodes ciphertext produced by [encodeInt] back to the original value.
   static int decodeInt(int value, {int salt = 0}) =>

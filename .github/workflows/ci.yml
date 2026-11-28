@@ -47,6 +47,9 @@ jobs:
       - name: Test tomg
         run: dart test tomg
 
+      - name: Test integer codec on JavaScript
+        run: dart test -p node tomg/test/int_codec_test.dart
+
       - name: Test tomgen
         run: dart test tomgen
 

@@ -229,10 +229,12 @@ decoding every entry. The TOML table names SHALL NOT reach the generated source.
 
 `TomgCodec`, `@TomgRegistry`, `@Obfus`, and `[__tomg]` SHALL support an optional 32-bit integer `salt` (defaulting to `0`) that deterministically diversifies the keystream and numeric XOR masks. A field-level `@Obfus(salt: ...)` SHALL override a registry-level `@TomgRegistry(..., salt: ...)`, which in turn overrides the default `0`. When `[__tomg]` declares `salt`, the registry-level `@TomgRegistry` `salt` MUST match it.
 
-#### Scenario: Salted encoding differs from default encoding and round-trips
+#### Scenario: Salted encoding round-trips
 
 - **WHEN** a string, int, or double is encoded with a non-zero `salt` and decoded with the same `salt`
-- **THEN** the ciphertext differs from the `salt = 0` ciphertext and decoding reproduces the exact original plaintext
+- **THEN** decoding reproduces the exact original plaintext
+- **AND** integer and double ciphertext bits differ from their zero-salt encoding
+- **AND** string ciphertext differs when the salt changes a keystream byte used by the UTF-8 input
 
 #### Scenario: Generated companion decodes using the effective salt
 

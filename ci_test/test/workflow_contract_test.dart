@@ -158,6 +158,7 @@ List<String> _validateWorkflow(String source) {
     'dart format --output=none --set-exit-if-changed .',
     'dart analyze',
     'dart test tomg',
+    'dart test -p node tomg/test/int_codec_test.dart',
     'dart test tomgen',
     'dart test ci_test',
     'dart run tomgen build',

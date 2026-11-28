@@ -134,8 +134,8 @@ for otherwise equal configuration. This codec provides no automatic rotation;
 scheduled salt rotation adds no encryption-key protection because the codec
 and its salt material ship with the app.
 
-Changing a salt changes the ciphertext of fields that use it, and changes an
-obfuscated registry key's encoded lookup value. Field-level overrides keep
+Changing a salt can change field ciphertext and encoded registry keys. Short
+strings can have identical ciphertext with different salts. Field-level overrides keep
 their own effective salt when only the registry salt changes. If a change is
 needed, update matching TOML and annotation declarations, regenerate the models
 and registry parts, and release the updated code together.
