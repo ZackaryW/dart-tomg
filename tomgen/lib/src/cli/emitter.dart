@@ -25,10 +25,10 @@ final class TomgenEmitter {
   }) {
     final target = schema.target;
     final model = target.model;
-    final obfuscated = schema.fields
-        .where((field) => field.obfuscated)
-        .toList();
+    final obfuscated = schema.needsCompanion(schema.rootModel);
+    final saltArgument = schema.salt == null ? '' : ', salt: ${schema.salt}';
     final buffer = StringBuffer(generatedNotice)
+      ..writeln('// ignore_for_file: type=lint')
       ..writeln()
       ..writeln("import 'package:tomg/tomg.dart';")
       ..writeln()
@@ -43,7 +43,7 @@ final class TomgenEmitter {
     }
 
     for (final nested in schema.models.where((item) => !item.isRoot)) {
-      _emitModel(buffer, nested);
+      _emitModel(buffer, nested, schema: schema);
       buffer.writeln();
     }
 
@@ -56,20 +56,20 @@ final class TomgenEmitter {
       }
       buffer.writeln(
         '@TomgRegistry(${jsonEncode(source)}, key: ${jsonEncode(target.key)}, '
-        'digest: ${jsonEncode(sourceDigest)})',
+        'digest: ${jsonEncode(sourceDigest)}$saltArgument)',
       );
     } else {
       buffer.writeln(
-        "@TomgRegistry('asset:$packageName/$source', key: '${target.key}')",
+        "@TomgRegistry('asset:$packageName/$source', key: '${target.key}'$saltArgument)",
       );
     }
     buffer.write('class $model');
-    if (obfuscated.isNotEmpty) {
+    if (obfuscated) {
       buffer.write(' implements Obfuscated<${model}Deobf>');
     }
     buffer.writeln(' {');
     _emitModelBody(buffer, schema.rootModel);
-    if (obfuscated.isNotEmpty) {
+    if (obfuscated) {
       buffer.writeln('  @override');
       buffer.writeln('  ${model}Deobf get deobf => ${model}Deobf(this);');
     }
@@ -88,9 +88,22 @@ final class TomgenEmitter {
     }
   }
 
-  void _emitModel(StringBuffer buffer, TomgenModel model) {
-    buffer.writeln('class ${model.name} {');
+  void _emitModel(
+    StringBuffer buffer,
+    TomgenModel model, {
+    required TomgenSchema schema,
+  }) {
+    final obfuscated = schema.needsCompanion(model);
+    buffer.writeln(
+      'class ${model.name}${obfuscated ? ' implements Obfuscated<${model.name}Deobf>' : ''} {',
+    );
     _emitModelBody(buffer, model);
+    if (obfuscated) {
+      buffer.writeln('  @override');
+      buffer.writeln(
+        '  ${model.name}Deobf get deobf => ${model.name}Deobf(this);',
+      );
+    }
     buffer.writeln('}');
   }
 
@@ -117,6 +130,34 @@ final class TomgenEmitter {
       buffer.writeln('  final ${field.dartType} ${field.name};');
       buffer.writeln();
     }
+    buffer.writeln('  @override');
+    buffer.writeln('  bool operator ==(Object other) =>');
+    buffer.writeln('      identical(this, other) ||');
+    buffer.write(
+      '      (other is ${model.name} && runtimeType == other.runtimeType',
+    );
+    for (final field in model.fields) {
+      final name = field.name;
+      buffer.write(
+        field.type.isList
+            ? ' && tomgEquals($name, other.$name)'
+            : ' && $name == other.$name',
+      );
+    }
+    buffer.writeln(');');
+    buffer.writeln('  @override');
+    buffer.writeln('  int get hashCode => Object.hashAll([runtimeType,');
+    for (final field in model.fields) {
+      buffer.writeln(
+        field.type.isList ? 'tomgHash(${field.name}),' : '${field.name},',
+      );
+    }
+    buffer.writeln(']);');
+    buffer.writeln('  @override');
+    final fields = model.fields
+        .map((field) => '${field.name}: \${${field.name}}')
+        .join(', ');
+    buffer.writeln("  String toString() => '${model.name}($fields)';");
   }
 
   String _literal(Object? value, TomgenType type) {

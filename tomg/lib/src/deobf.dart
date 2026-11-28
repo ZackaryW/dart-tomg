@@ -3,17 +3,29 @@ import 'codec.dart';
 /// Decodes a ciphertext [String] produced by `tomgen`'s field obfuscation
 /// back to its original plaintext, at runtime.
 extension TomgStringDeobf on String {
-  String get deobf => TomgCodec.decodeString(this);
+  /// Decodes using the default zero salt.
+  String get deobf => decode();
+
+  /// Decodes using the same [salt] used during encoding.
+  String decode({int salt = 0}) => TomgCodec.decodeString(this, salt: salt);
 }
 
 /// Decodes a ciphertext [int] produced by `tomgen`'s field obfuscation back
 /// to its original plaintext, at runtime.
 extension TomgIntDeobf on int {
-  int get deobf => TomgCodec.decodeInt(this);
+  /// Decodes using the default zero salt.
+  int get deobf => decode();
+
+  /// Decodes using the same [salt] used during encoding.
+  int decode({int salt = 0}) => TomgCodec.decodeInt(this, salt: salt);
 }
 
 /// Decodes a ciphertext [double] produced by `tomgen`'s field obfuscation
 /// back to its original plaintext, at runtime.
 extension TomgDoubleDeobf on double {
-  double get deobf => TomgCodec.decodeDouble(this);
+  /// Decodes using the default zero salt.
+  double get deobf => decode();
+
+  /// Decodes using the same [salt] used during encoding.
+  double decode({int salt = 0}) => TomgCodec.decodeDouble(this, salt: salt);
 }

@@ -6,6 +6,8 @@ part of 'service_plans.dart';
 // TomgGenerator
 // **************************************************************************
 
+// ignore_for_file: type=lint
+
 const Map<PlanTier, ServicePlan> $ServicePlan = <PlanTier, ServicePlan>{
   PlanTier.starter: ServicePlan(
     tier: PlanTier.starter,

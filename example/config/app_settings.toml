@@ -1,0 +1,20 @@
+# Compile-time references stay as Dart expressions until the app is compiled.
+[__tomg]
+obfuscate = ["database.password", "database.credentials.token", "replicas.token"]
+salt = 42
+
+[production]
+id = "production"
+host = "$?TOMG_APP_HOST=https://api.example.com"
+port = "$?TOMG_APP_PORT=8080"
+enabled = "$?TOMG_APP_ENABLED=true"
+labels = ["$?TOMG_APP_REGION=us-east"]
+database = { password = "example-password", credentials = { token = "example-token" } }
+replicas = [{ token = "example-replica-token", label = "replica-one" }]
+
+[development]
+id = "development"
+host = "localhost"
+port = 8081
+enabled = false
+labels = ["local"]

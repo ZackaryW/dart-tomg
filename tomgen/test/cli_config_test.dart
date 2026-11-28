@@ -30,6 +30,9 @@ void main() {
       expect(build.forwardedArguments, <String>[
         '--delete-conflicting-outputs',
       ]);
+      final watch = TomgenInvocation.parse(['watch', '--', '--verbose']);
+      expect(watch.command, TomgenCommand.watch);
+      expect(watch.forwardedArguments, ['--verbose']);
       final starter = TomgenInvocation.parse(<String>['init']);
       expect(starter.command, TomgenCommand.init);
       expect(starter.initRequest!.source, 'config/items.toml');

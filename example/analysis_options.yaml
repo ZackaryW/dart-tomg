@@ -1,5 +1,9 @@
 include: package:lints/recommended.yaml
 
-analyzer:
-  exclude:
-    - "**/*.g.dart"
+linter:
+  rules:
+    public_member_api_docs: true
+    prefer_single_quotes: true
+    unnecessary_brace_in_string_interps: true
+    unnecessary_const: true
+    avoid_equals_and_hash_code_on_mutable_classes: true

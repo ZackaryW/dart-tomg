@@ -8,7 +8,8 @@
 /// The annotated class must have a `const` unnamed constructor with named
 /// parameters matching the TOML tables' keys.
 class TomgRegistry {
-  const TomgRegistry(this.source, {required this.key, this.digest});
+  /// Declares a registry generated from [source], keyed by [key].
+  const TomgRegistry(this.source, {required this.key, this.digest, this.salt});
 
   /// Where the TOML file lives. Consumed only at build time - never a
   /// bundled runtime asset. Two forms:
@@ -38,6 +39,9 @@ class TomgRegistry {
   ///
   /// Existing package-local and model-first annotations leave this null.
   final String? digest;
+
+  /// Optional 32-bit obfuscation salt, overridden by a field-level salt.
+  final int? salt;
 }
 
 /// Marks a field as obfuscated: `tomgen` stores its value as ciphertext in
@@ -45,5 +49,9 @@ class TomgRegistry {
 /// the decoded value at runtime through the class's generated `Obfuscated<D>`
 /// companion.
 class Obfus {
-  const Obfus();
+  /// Marks a scalar for obfuscation with an optional field-level [salt].
+  const Obfus({this.salt});
+
+  /// Optional 32-bit salt overriding the registry salt; null inherits it.
+  final int? salt;
 }

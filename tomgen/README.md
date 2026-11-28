@@ -14,11 +14,11 @@ In your package's `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  tomg: ^0.2.0
+  tomg: ^0.3.0
 
 dev_dependencies:
-  build_runner: ^2.16.1
-  tomgen: ^0.2.1
+  build_runner: '>=2.15.0 <3.0.0'
+  tomgen: ^0.3.0
 ```
 
 `tomgen`'s builder applies automatically. A package-level `build.yaml` is only
@@ -119,6 +119,11 @@ dart run tomgen clean
 `dart run build_runner build`. Phase two does not start when model generation
 fails, and its exit status is returned unchanged.
 
+Use `dart run tomgen watch -- --delete-conflicting-outputs` to generate models
+once and launch `dart run build_runner watch` with the forwarded arguments,
+standard I/O, and child exit status. Re-run tomgen after structural TOML edits
+that change the model API; the watch process watches phase-two build inputs.
+
 ### Inference rules
 
 - `String`, `int`, `double`, and `bool` infer directly.
@@ -134,9 +139,10 @@ fails, and its exit status is returned unchanged.
 - Strings become enums only through
   `[targets.<target>.enums.<field>]`, which declares the enum `name` and full
   `values` list. This works for scalar and list fields, including enum keys.
-- Environment references remain strings during model inference. An explicit
-  enum declaration establishes enum intent; phase two resolves and validates
-  its value.
+- Environment references adopt numeric or boolean evidence from other rows or
+  configured defaults; all-string observations remain `String`. An explicit
+  enum declaration establishes enum intent for build-time `$VAR` references;
+  compile-time `$?VAR` references cannot target enums.
 
 Nested model names are deterministic and path-derived. A `database.tls` object
 under root model `Service` becomes `ServiceDatabaseTls`; a `replicas` array of
@@ -302,8 +308,8 @@ reviewers:
 obfuscate = ["url"]
 ```
 
-When this table is present, its unique string field names must equal the class's
-`@Obfus` field names exactly, regardless of order. TOML cannot activate
+When this table is present, its unique root or dotted nested field paths must
+equal the model graph's `@Obfus` field paths exactly, regardless of order. TOML cannot activate
 obfuscation on its own: a listed field still needs `@Obfus` on the Dart field,
 and every annotated field must appear in the TOML list. Unknown fields,
 duplicates, unsupported field types, missing annotations, and missing TOML
@@ -387,9 +393,8 @@ imported nested classes. It recursively validates nested values and reports
 dotted paths plus list indices. Nested lists, arbitrary maps, sets, generic or
 cyclic models, factories, positional constructors, and TOML date/time values
 remain unsupported. A registry key can be a supported scalar or enum, but not
-an object or collection. `@Obfus` supports root scalar strings and numbers;
-booleans, enums, objects, lists, and fields inside nested models are rejected
-contextually.
+an object or collection. `@Obfus` supports root and nested scalar strings and
+numbers; booleans, enums, objects, and lists are rejected contextually.
 
 ### Environment values
 
@@ -428,6 +433,97 @@ The resolved value is embedded in generated Dart. When only the process
 environment changes, build_runner might reuse cached output because environment
 variables are not tracked assets. Run `dart run build_runner clean` before the
 next build to guarantee regeneration. `tomgen` does not read `.env` files.
+
+
+## Compile-time configuration and generated values
+
+Use `$?VAR` or `$?VAR=default` for a Dart compile-time environment lookup:
+
+```toml
+host = "$?API_HOST=https://api.example.com"
+port = "$?PORT=8080"
+enabled = "$?FEATURE_ENABLED=false"
+labels = ["$?REGION=us-east"]
+```
+
+These emit `const String.fromEnvironment`, `const int.fromEnvironment`, or
+`const bool.fromEnvironment` expressions, evaluated when the app is compiled.
+For example, `flutter build web --dart-define=API_HOST=https://prod.example.com`
+(or `--dart-define-from-file=config.json`) changes the compiled value without
+running tomgen again. Missing values use the supplied default, or Dart's
+`''`, `0`, and `false` defaults. Integer defaults must be base-10 integers;
+boolean defaults must be exactly `true` or `false`.
+
+Compile-time references work on non-key, non-obfuscated `String`, `int`, and
+`bool` fields and individual list items. Keys, `double`, enums, and `@Obfus`
+fields reject them. Use `$$?VAR` for the literal `$?VAR`. In TOML-first
+inference, references adopt numeric or boolean evidence from another row or a
+`g.toml` default; an all-string field stays `String`, even with `$?PORT=8080`.
+For example, `[targets.services.defaults]` with `port = 8080` establishes `int`.
+The existing `$VAR` syntax still resolves the build process environment during
+generation, including when obfuscation is required.
+
+Generated root and nested models implement `==`, `hashCode`, and `toString()`.
+Lists compare recursively by element value, so two separately constructed
+models with equal fields compare equal and have equal hashes. Field values in
+`toString()` reflect stored data, including ciphertext for obfuscated fields.
+Generated libraries and parts include `// ignore_for_file: type=lint` so strict
+consumer lint rules can include them in analysis.
+
+## Nested obfuscation and salts
+
+Dotted metadata paths select scalar leaves inside objects and model lists:
+
+```toml
+[__tomg]
+obfuscate = ["database.password", "replicas.token"]
+salt = 305419896
+
+[production]
+id = "production"
+database = { password = "example-password" }
+replicas = [{ token = "example-token" }]
+```
+
+TOML-first generation adds the nested `@Obfus()` annotations, registry salt,
+and `Obfuscated<ModelDeobf>` contracts automatically. Access plaintext through
+`entry.deobf.database.password` or `entry.deobf.replicas[0].token`. Nullable
+models and model lists produce nullable decoded views; ancestors with
+obfuscated descendants also receive companions. Fields without obfuscated
+descendants pass through unchanged.
+
+For hand-written models, mark nested scalar `String`, `int`, or `double`
+fields with `@Obfus()` and implement `Obfuscated<NestedModelDeobf>` with
+`NestedModelDeobf get deobf => NestedModelDeobf(this)` on each enclosing model.
+Objects, booleans, enums, and lists themselves cannot be obfuscated.
+
+Use `@TomgRegistry('config.toml', key: 'id', salt: 305419896)` for a registry
+salt, or `@Obfus(salt: 7)` to override an individual field. Effective salt is
+`field.salt ?? registry.salt ?? 0`. Salts must fit signed or unsigned 32-bit
+integers; TOML `__tomg.salt`, when present, must exactly match an explicitly
+supplied annotation salt. Zero salt preserves existing ciphertext. Standalone
+codec calls take `salt:` and decoded extensions offer `.decode(salt: ...)`;
+`.deobf` uses zero salt. Obfuscated registry-key lookups must encode the key
+with its effective salt as well. Salt diversifies reversible obfuscation and
+provides no encryption or secret storage.
+
+### Choosing and changing salts
+
+Use a stable salt per project or registry when you want different ciphertext
+for otherwise equal configuration. This codec provides no automatic rotation;
+scheduled salt rotation adds no encryption-key protection because the codec
+and its salt material ship with the app.
+
+Changing a salt changes the ciphertext of fields that use it, and changes an
+obfuscated registry key's encoded lookup value. Field-level overrides keep
+their own effective salt when only the registry salt changes. If a change is
+needed, update matching TOML and annotation declarations, regenerate the models
+and registry parts, and release the updated code together.
+
+Ciphertext does not carry a salt identifier. Previously persisted ciphertext
+still needs its original salt; migrate or invalidate cached encoded values and
+keys before switching. Generated companions use the salt baked into their
+version of the generated code and do not automatically detect old ciphertext.
 
 ## Build a hand-written model
 
@@ -534,6 +630,8 @@ tables, lists, and nullable fields. Run `dart run tomgen build && dart test`
 inside it to reproduce it from scratch.
 `tomgen`'s own [package `example/`
 directory](https://pub.dev/packages/tomgen/example) points here.
+
+Release history and upgrade notes: [Changelog](https://pub.dev/packages/tomgen/changelog).
 
 ## License
 

@@ -1,7 +1,8 @@
 # tomgen example
 
-`tomgen` provides a CLI and a build_runner builder. The real runnable package
-lives at the top of this repository and demonstrates both phases together.
+Run `dart run example/example.dart` from this package to print CLI help using
+the public `TomgenApp` API. The end-to-end runnable package lives at the top of
+this repository and demonstrates both generation phases together.
 
 The real, runnable package lives at the top of this repository. Its TOML files
 are outside `lib/` under `config/`; `build.yaml` includes them as build inputs

@@ -1,0 +1,6 @@
+test/
+analysis_options.yaml
+.dart_tool/
+build/
+doc/api/
+pubspec.lock

@@ -12,6 +12,361 @@ import 'package:tomg/tomg.dart';
 void main() {
   final builder = tomgBuilder(BuilderOptions.empty);
 
+  test('encodes nested scalars and emits recursive salted companions', () async {
+    final result = await testBuilder(
+      builder,
+      _typedAssets(
+        toml: '''
+[__tomg]
+obfuscate = ["secret", "child.token", "child.count", "child.rate", "children.token", "children.count", "children.rate"]
+salt = 42
+[first]
+id = "first"
+secret = "root-secret"
+child = { token = "nested-secret", count = 7, rate = 1.5, label = "visible" }
+children = [{ token = "list-secret", count = 8, rate = 2.5, label = "visible" }]
+''',
+        model: '''
+@TomgRegistry('config.toml', key: 'id', salt: 42)
+class Entry implements Obfuscated<EntryDeobf> {
+  const Entry({required this.id, @Obfus() required this.secret, this.child, this.children});
+  final String id;
+  @Obfus() final String secret;
+  final Child? child;
+  final List<Child>? children;
+  EntryDeobf get deobf => EntryDeobf(this);
+}
+class Child implements Obfuscated<ChildDeobf> {
+  const Child({@Obfus(salt: 7) required this.token, @Obfus() required this.count, @Obfus() required this.rate, required this.label});
+  @Obfus(salt: 7) final String token;
+  @Obfus() final int count;
+  @Obfus() final double rate;
+  final String label;
+  ChildDeobf get deobf => ChildDeobf(this);
+}
+''',
+      ),
+      rootPackage: 'tomgen',
+      generateFor: const {'tomgen|lib/model.dart'},
+      flattenOutput: true,
+    );
+    expect(result.succeeded, isTrue, reason: result.errors.join('\n'));
+    final output = _outputOf(result);
+    expect(
+      output,
+      contains('secret: "${TomgCodec.encodeString('root-secret', salt: 42)}"'),
+    );
+    expect(
+      output,
+      contains('token: "${TomgCodec.encodeString('nested-secret', salt: 7)}"'),
+    );
+    expect(
+      output,
+      contains('token: "${TomgCodec.encodeString('list-secret', salt: 7)}"'),
+    );
+    expect(output, contains('count: ${TomgCodec.encodeInt(7, salt: 42)}'));
+    expect(output, contains('rate: ${TomgCodec.encodeDouble(1.5, salt: 42)}'));
+    expect(output, contains('String get token => _o.token.decode(salt: 7);'));
+    expect(output, contains('int get count => _o.count.decode(salt: 42);'));
+    expect(output, contains('double get rate => _o.rate.decode(salt: 42);'));
+    expect(output, contains('String get label => _o.label;'));
+    expect(output, contains('ChildDeobf? get child => _o.child?.deobf;'));
+    expect(
+      output.replaceAll(RegExp(r'\s+'), ' '),
+      contains(
+        'List<ChildDeobf>? get children => _o.children?.map((e) => e.deobf).toList(growable: false);',
+      ),
+    );
+    expect(RegExp('class ChildDeobf').allMatches(output), hasLength(1));
+    expect(output, isNot(contains('nested-secret')));
+  });
+
+  test('emits transitive and nullable decoded views', () async {
+    final result = await testBuilder(
+      builder,
+      _typedAssets(
+        toml: '''
+[first]
+id = "first"
+child = { leaf = { token = "secret" } }
+children = [{ leaf = { token = "secret" } }]
+''',
+        model: '''
+@TomgRegistry('config.toml', key: 'id')
+class Entry implements Obfuscated<EntryDeobf> {
+  const Entry({required this.id, required this.child, required this.children});
+  final String id;
+  final Branch child;
+  final List<Branch> children;
+  EntryDeobf get deobf => EntryDeobf(this);
+}
+class Branch implements Obfuscated<BranchDeobf> {
+  const Branch({this.leaf});
+  final Leaf? leaf;
+  BranchDeobf get deobf => BranchDeobf(this);
+}
+class Leaf implements Obfuscated<LeafDeobf> {
+  const Leaf({@Obfus() this.token});
+  @Obfus() final String? token;
+  LeafDeobf get deobf => LeafDeobf(this);
+}
+''',
+      ),
+      rootPackage: 'tomgen',
+      generateFor: const {'tomgen|lib/model.dart'},
+      flattenOutput: true,
+    );
+    expect(result.succeeded, isTrue, reason: result.errors.join('\n'));
+    final output = _outputOf(result);
+    expect(output, contains('BranchDeobf get child => _o.child.deobf;'));
+    expect(output, contains('LeafDeobf? get leaf => _o.leaf?.deobf;'));
+    expect(output, contains('String? get token => _o.token?.deobf;'));
+    expect(output, contains('List<BranchDeobf> get children'));
+  });
+
+  test(
+    'rejects mismatched or omitted annotation salt and invalid bounds',
+    () async {
+      for (final salt in [null, 7, 4294967296, -2147483649]) {
+        final result = await testBuilder(
+          builder,
+          _typedAssets(
+            toml: '[__tomg]\nobfuscate = []\nsalt = 42\n[first]\nid = "first"',
+            model:
+                '''
+@TomgRegistry('config.toml', key: 'id'${salt == null ? '' : ', salt: $salt'})
+class Entry {
+  const Entry({required this.id});
+  final String id;
+}
+''',
+          ),
+          rootPackage: 'tomgen',
+          generateFor: const {'tomgen|lib/model.dart'},
+          flattenOutput: true,
+        );
+        expect(result.succeeded, isFalse);
+        expect(
+          result.errors.join('\n'),
+          allOf(contains('salt'), contains('config.toml'), contains('Entry')),
+        );
+      }
+    },
+  );
+
+  test(
+    'checks nested metadata agreement and unsupported obfuscation paths',
+    () async {
+      for (final fixture in [
+        (
+          metadata: 'obfuscate = []',
+          type: 'String',
+          contract: true,
+          expected: 'missing from',
+        ),
+        (
+          metadata: 'obfuscate = ["child.unknown"]',
+          type: 'String',
+          contract: true,
+          expected: 'unknown',
+        ),
+        (
+          metadata: 'obfuscate = ["child.secret"]',
+          type: 'bool',
+          contract: true,
+          expected: 'child.secret',
+        ),
+        (
+          metadata: 'obfuscate = ["child.secret"]',
+          type: 'String',
+          contract: false,
+          expected: 'Obfuscated',
+        ),
+      ]) {
+        final result = await testBuilder(
+          builder,
+          _typedAssets(
+            toml:
+                '[__tomg]\n${fixture.metadata}\n[first]\nid = "first"\nchild = { secret = "secret" }',
+            model:
+                '''
+@TomgRegistry('config.toml', key: 'id')
+class Entry {
+  const Entry({required this.id, required this.child});
+  final String id;
+  final Child child;
+}
+class Child ${fixture.contract ? 'implements Obfuscated<ChildDeobf>' : ''} {
+  const Child({@Obfus() required this.secret});
+  @Obfus() final ${fixture.type} secret;
+  ${fixture.contract ? 'ChildDeobf get deobf => ChildDeobf(this);' : ''}
+}
+''',
+          ),
+          rootPackage: 'tomgen',
+          generateFor: const {'tomgen|lib/model.dart'},
+          flattenOutput: true,
+        );
+        expect(result.succeeded, isFalse);
+        expect(
+          result.errors.join('\n'),
+          allOf(contains('config.toml'), contains(fixture.expected)),
+        );
+      }
+    },
+  );
+
+  test(
+    'emits typed compile-time references without reading process values',
+    () async {
+      final result = await testBuilder(
+        _builderWithEnvironment({'HOST': 'ignored'}),
+        _assets(
+          r'''
+[first]
+id = "first"
+name = "$?HOST=https://fallback.example"
+port = "$?PORT=8080"
+enabled = "$?ENABLED=true"
+labels = ["$?LABEL", "$?EMPTY=", "$$?literal"]
+ports = ["$?BACKUP_PORT=9000", 80]
+flags = ["$?FLAG=false", true]
+''',
+          extraField:
+              'required this.port, required this.enabled, required this.labels, required this.ports, required this.flags,',
+          extraMember:
+              'final int port; final bool enabled; final List<String> labels; final List<int> ports; final List<bool> flags;',
+        ),
+        rootPackage: 'tomgen',
+        generateFor: const {'tomgen|lib/model.dart'},
+        flattenOutput: true,
+      );
+      expect(result.succeeded, isTrue, reason: result.errors.join('\n'));
+      final output = _outputOf(result);
+      expect(
+        output,
+        allOf(
+          contains('const String.fromEnvironment('),
+          contains('"HOST"'),
+          contains('defaultValue: "https://fallback.example"'),
+        ),
+      );
+      expect(
+        output,
+        contains('const int.fromEnvironment("PORT", defaultValue: 8080)'),
+      );
+      expect(
+        output,
+        contains('const bool.fromEnvironment("ENABLED", defaultValue: true)'),
+      );
+      expect(output, contains('const String.fromEnvironment("LABEL")'));
+      expect(
+        output,
+        contains('const String.fromEnvironment("EMPTY", defaultValue: "")'),
+      );
+      expect(output, contains(r'"\$?literal"'));
+      expect(
+        output,
+        contains(
+          'const int.fromEnvironment("BACKUP_PORT", defaultValue: 9000)',
+        ),
+      );
+      expect(
+        output,
+        contains('const bool.fromEnvironment("FLAG", defaultValue: false)'),
+      );
+      expect(output, isNot(contains('ignored')));
+    },
+  );
+
+  for (final fixture in [
+    (type: 'int', value: r'$?PORT=oops', annotation: '', expected: 'PORT'),
+    (
+      type: 'bool',
+      value: r'$?ENABLED=yes',
+      annotation: '',
+      expected: 'ENABLED',
+    ),
+    (
+      type: 'double',
+      value: r'$?RATE=1.5',
+      annotation: '',
+      expected: '--dart-define',
+    ),
+    (
+      type: 'Mode',
+      value: r'$?MODE=live',
+      annotation: '',
+      expected: '--dart-define',
+    ),
+    (
+      type: 'String',
+      value: r'$?SECRET',
+      annotation: '@Obfus()',
+      expected: '--dart-define',
+    ),
+    (
+      type: 'String',
+      value: r'$?1BAD',
+      annotation: '',
+      expected: '--dart-define',
+    ),
+  ]) {
+    test(
+      'rejects unsupported compile-time ${fixture.type} ${fixture.value}',
+      () async {
+        final result = await testBuilder(
+          builder,
+          _typedAssets(
+            toml: '[first]\nid = "first"\nvalue = "${fixture.value}"',
+            model:
+                '''
+enum Mode { live }
+@TomgRegistry('config.toml', key: 'id')
+class Entry {
+  const Entry({required this.id, ${fixture.annotation} required this.value});
+  final String id;
+  ${fixture.annotation}
+  final ${fixture.type} value;
+}
+''',
+          ),
+          rootPackage: 'tomgen',
+          generateFor: const {'tomgen|lib/model.dart'},
+          flattenOutput: true,
+        );
+        expect(result.succeeded, isFalse);
+        expect(
+          result.errors.join('\n'),
+          allOf(
+            contains('config.toml'),
+            contains('first.value'),
+            contains(fixture.expected),
+          ),
+        );
+      },
+    );
+  }
+
+  test('rejects compile-time registry keys', () async {
+    final result = await testBuilder(
+      builder,
+      _assets(r'''
+[first]
+id = "$?ID"
+name = "First"
+'''),
+      rootPackage: 'tomgen',
+      generateFor: const {'tomgen|lib/model.dart'},
+      flattenOutput: true,
+    );
+    expect(result.succeeded, isFalse);
+    expect(
+      result.errors.join('\n'),
+      allOf(contains('first.id'), contains('non-key')),
+    );
+  });
+
   test('generates a const registry from TOML', () async {
     final result = await testBuilder(
       builder,
@@ -29,6 +384,7 @@ name = "First"
     final output = result.readerWriter.testing.readString(
       AssetId('tomgen', 'lib/model.tomg.g.part'),
     );
+    expect(output, contains('// ignore_for_file: type=lint'));
     expect(output, contains(r'const Map<String, Entry> $Entry'));
     expect(output, contains('"first": Entry(id: "first", name: "First")'));
   });
@@ -283,6 +639,8 @@ name = "First"
         '''// **************************************************************************
 // TomgGenerator
 // **************************************************************************
+
+// ignore_for_file: type=lint
 
 const Map<String, Entry> \$Entry = <String, Entry>{
   "first": Entry(id: "first", name: "First"),
@@ -1649,14 +2007,19 @@ Map<String, String> _typedAssets({
 }) => <String, String>{
   'tomg|lib/tomg.dart': '''
 class TomgRegistry {
-  const TomgRegistry(this.source, {required this.key, this.digest});
+  const TomgRegistry(this.source, {required this.key, this.digest, this.salt});
   final String source;
   final String key;
   final String? digest;
+  final int? salt;
 }
 
 class Obfus {
-  const Obfus();
+  const Obfus({this.salt});
+  final int? salt;
+}
+abstract interface class Obfuscated<D> {
+  D get deobf;
 }
 ''',
   'tomgen|lib/model.dart':
@@ -1679,14 +2042,19 @@ Map<String, String> _assets(
 }) => <String, String>{
   'tomg|lib/tomg.dart': '''
 class TomgRegistry {
-  const TomgRegistry(this.source, {required this.key, this.digest});
+  const TomgRegistry(this.source, {required this.key, this.digest, this.salt});
   final String source;
   final String key;
   final String? digest;
+  final int? salt;
 }
 
 class Obfus {
-  const Obfus();
+  const Obfus({this.salt});
+  final int? salt;
+}
+abstract interface class Obfuscated<D> {
+  D get deobf;
 }
 ''',
   'tomgen|lib/model.dart':

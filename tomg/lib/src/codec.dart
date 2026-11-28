@@ -10,9 +10,9 @@ import 'dart:typed_data';
 /// the generator's encode and the runtime's decode agree, not to keep a
 /// secret.
 ///
-/// Encoding is deterministic: the same plaintext always encodes to the same
-/// ciphertext, so equality comparisons on two obfuscated fields work without
-/// decoding either one first.
+/// Encoding is deterministic for a given salt: equal plaintext and salt yield
+/// equal ciphertext, so fields encoded with that salt can be compared without
+/// decoding either one first. Changing the salt changes the ciphertext.
 ///
 /// All operations stay within 32-bit integer arithmetic so behavior is
 /// identical across every Dart backend (VM, dart2js, dart2wasm, AOT), not
@@ -43,49 +43,62 @@ abstract final class TomgCodec {
 
   /// Encodes [value] to an opaque ciphertext string. Reversed by
   /// [decodeString].
-  static String encodeString(String value) {
+  static String encodeString(String value, {int salt = 0}) {
     final bytes = utf8.encode(value);
-    return base64Url.encode(_xorBytes(bytes));
+    return base64Url.encode(_xorBytes(bytes, salt));
   }
 
   /// Decodes ciphertext produced by [encodeString] back to the original
   /// value.
-  static String decodeString(String value) {
+  static String decodeString(String value, {int salt = 0}) {
     final xored = base64Url.decode(value);
-    return utf8.decode(_xorBytes(xored));
+    return utf8.decode(_xorBytes(xored, salt));
   }
 
   /// Encodes [value] to an opaque ciphertext int. Reversed by [decodeInt].
   ///
   /// XOR is its own inverse, so encode and decode are the same operation.
-  static int encodeInt(int value) => value ^ _intKey;
+  static int encodeInt(int value, {int salt = 0}) =>
+      value ^ (_intKey ^ (salt & 0xFFFFFFFF));
 
   /// Decodes ciphertext produced by [encodeInt] back to the original value.
-  static int decodeInt(int value) => value ^ _intKey;
+  static int decodeInt(int value, {int salt = 0}) =>
+      encodeInt(value, salt: salt);
 
   /// Encodes [value] to an opaque ciphertext double. Reversed by
   /// [decodeDouble].
   ///
   /// Bit-XOR is its own inverse, so encode and decode are the same
   /// operation.
-  static double encodeDouble(double value) => _xorDoubleBits(value);
+  static double encodeDouble(double value, {int salt = 0}) =>
+      _xorDoubleBits(value, salt);
 
   /// Decodes ciphertext produced by [encodeDouble] back to the original
   /// value.
-  static double decodeDouble(double value) => _xorDoubleBits(value);
+  static double decodeDouble(double value, {int salt = 0}) =>
+      _xorDoubleBits(value, salt);
 
-  static Uint8List _xorBytes(List<int> bytes) {
+  static Uint8List _xorBytes(List<int> bytes, int salt) {
     final out = Uint8List(bytes.length);
     for (var i = 0; i < bytes.length; i++) {
-      out[i] = bytes[i] ^ _keystream[i % _keystream.length];
+      out[i] =
+          bytes[i] ^
+          _keystream[i % _keystream.length] ^
+          ((salt >> ((i % 4) * 8)) & 0xFF);
     }
     return out;
   }
 
-  static double _xorDoubleBits(double value) {
+  static double _xorDoubleBits(double value, int salt) {
     final bd = ByteData(8)..setFloat64(0, value);
-    final hi = bd.getUint32(0) ^ _doubleKeyHi;
-    final lo = bd.getUint32(4) ^ _doubleKeyLo;
+    final normalized = salt & 0xFFFFFFFF;
+    // Split the multiplication so its low 32 bits are exact on web backends.
+    final lowSalt =
+        (((normalized & 0xFFFF) * 0x9E3779B1) +
+            (((normalized >> 16) * 0x79B1 & 0xFFFF) << 16)) &
+        0xFFFFFFFF;
+    final hi = bd.getUint32(0) ^ _doubleKeyHi ^ normalized;
+    final lo = bd.getUint32(4) ^ _doubleKeyLo ^ lowSalt;
     return (ByteData(8)
           ..setUint32(0, hi)
           ..setUint32(4, lo))

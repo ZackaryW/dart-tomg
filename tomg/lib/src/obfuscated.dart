@@ -23,5 +23,6 @@
 /// `x.deobf.url` then returns the decoded plaintext, statically typed as
 /// `String`, while `x.url` remains the `const` ciphertext.
 abstract interface class Obfuscated<D> {
+  /// The typed decoded view, including obfuscated nested descendants.
   D get deobf;
 }

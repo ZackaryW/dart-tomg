@@ -13,6 +13,7 @@ import 'package:tomg/tomg.dart';
 
 import 'cli/errors.dart';
 import 'cli/project.dart';
+import 'environment_reference.dart';
 import 'registry_document.dart';
 
 /// Generates a `const` registry (and, where needed, a typed decode
@@ -23,10 +24,6 @@ import 'registry_document.dart';
 class TomgGenerator extends GeneratorForAnnotation<TomgRegistry> {
   static const _obfusChecker = TypeChecker.typeNamed(Obfus);
   static final _digestPattern = RegExp(r'^sha256:[0-9a-f]{64}$');
-  static final _environmentReference = RegExp(
-    r'^\$([A-Za-z_][A-Za-z0-9_]*)(?:=(.*))?$',
-    dotAll: true,
-  );
 
   TomgGenerator({Map<String, String>? environment})
     : _environment = Map<String, String>.unmodifiable(
@@ -51,6 +48,13 @@ class TomgGenerator extends GeneratorForAnnotation<TomgRegistry> {
 
     final source = annotation.read('source').stringValue;
     final keyField = annotation.read('key').stringValue;
+    final registrySalt = annotation.peek('salt')?.objectValue.toIntValue();
+    _validateSalt(
+      registrySalt,
+      source: source,
+      context: className,
+      element: element,
+    );
     final digestReader = annotation.peek('digest');
     final sourceDigest = digestReader == null || digestReader.isNull
         ? null
@@ -75,6 +79,14 @@ class TomgGenerator extends GeneratorForAnnotation<TomgRegistry> {
         element: element,
       );
     }
+    if (registryDocument.salt != null &&
+        registryDocument.salt != registrySalt) {
+      throw InvalidGenerationSourceError(
+        'TOML "__tomg.salt" in "$source" must match @TomgRegistry.salt '
+        'on $className (including an explicitly supplied annotation salt).',
+        element: element,
+      );
+    }
     final document = registryDocument.rows;
     final tomlObfuscatedFields = registryDocument.obfuscatedFields;
 
@@ -87,10 +99,12 @@ class TomgGenerator extends GeneratorForAnnotation<TomgRegistry> {
       );
     }
 
-    final obfuscatedFields = <String>{
-      for (final field in element.fields)
-        if (field.metadata.annotations.any(_isObfusAnnotation)) field.name!,
-    };
+    final obfuscatedSalts = _fieldSalts(
+      element,
+      source: source,
+      context: className,
+    );
+    final obfuscatedFields = obfuscatedSalts.keys.toSet();
 
     final namedParams = <String, FormalParameterElement>{
       for (final p in ctor.formalParameters)
@@ -114,15 +128,7 @@ class TomgGenerator extends GeneratorForAnnotation<TomgRegistry> {
     final modelInspector = _ModelInspector(
       source: source,
       rootElement: element,
-    );
-
-    _validateObfuscationMetadataAgreement(
-      tomlObfuscatedFields,
-      dartFields: obfuscatedFields,
-      constructorFields: namedParams.keys.toSet(),
-      source: source,
-      className: className,
-      element: element,
+      registrySalt: registrySalt ?? 0,
     );
 
     for (final param in namedParams.values) {
@@ -142,6 +148,45 @@ class TomgGenerator extends GeneratorForAnnotation<TomgRegistry> {
       }
     }
 
+    final knownPaths = <String>{};
+    final obfuscatedPaths = <String>{};
+    void collectPaths(
+      Map<String, FormalParameterElement> params,
+      Set<String> obfuscated,
+      String prefix,
+    ) {
+      for (final param in params.values) {
+        final path = '$prefix${param.name}';
+        knownPaths.add(path);
+        if (obfuscated.contains(param.name)) obfuscatedPaths.add(path);
+        var type = param.type;
+        if (_isListType(type)) {
+          type = (type as InterfaceType).typeArguments.single;
+        }
+        if (modelInspector.isModelType(type)) {
+          final child = modelInspector.describe(
+            type,
+            context: '$className.$path',
+          );
+          collectPaths(
+            child.namedParams,
+            child.obfuscatedSalts.keys.toSet(),
+            '$path.',
+          );
+        }
+      }
+    }
+
+    collectPaths(namedParams, obfuscatedFields, '');
+    _validateObfuscationMetadataAgreement(
+      tomlObfuscatedFields,
+      dartFields: obfuscatedPaths,
+      constructorFields: knownPaths,
+      source: source,
+      className: className,
+      element: element,
+    );
+
     final keyParam = namedParams[keyField]!;
     if (_isListType(keyParam.type) ||
         modelInspector.isModelType(keyParam.type)) {
@@ -153,7 +198,7 @@ class TomgGenerator extends GeneratorForAnnotation<TomgRegistry> {
       );
     }
 
-    final buffer = StringBuffer();
+    final buffer = StringBuffer('// ignore_for_file: type=lint\n\n');
     final entries = <String>[];
     final keyTables = <Object?, String>{};
 
@@ -188,6 +233,8 @@ class TomgGenerator extends GeneratorForAnnotation<TomgRegistry> {
             param.type,
             row[name],
             obfuscate: obfuscatedFields.contains(name),
+            salt: obfuscatedSalts[name] ?? registrySalt ?? 0,
+            isKey: name == keyField,
             source: source,
             context: '$tableName.$name',
             element: element,
@@ -241,10 +288,31 @@ class TomgGenerator extends GeneratorForAnnotation<TomgRegistry> {
     }
     buffer.writeln('};');
 
-    if (obfuscatedFields.isNotEmpty) {
+    for (final nested in modelInspector.models.where(
+      (model) => model.needsCompanion,
+    )) {
       buffer.writeln();
       buffer.writeln(
-        _companionFor(element, namedParams.values, obfuscatedFields),
+        _companionFor(
+          nested.element,
+          nested.namedParams.values,
+          nested.obfuscatedSalts,
+          modelInspector: modelInspector,
+        ),
+      );
+    }
+    if (obfuscatedFields.isNotEmpty ||
+        namedParams.values.any(
+          (param) => modelInspector.needsCompanionType(param.type),
+        )) {
+      buffer.writeln();
+      buffer.writeln(
+        _companionFor(
+          element,
+          namedParams.values,
+          obfuscatedSalts,
+          modelInspector: modelInspector,
+        ),
       );
     }
 
@@ -402,30 +470,101 @@ class TomgGenerator extends GeneratorForAnnotation<TomgRegistry> {
     }
   }
 
-  bool _isObfusAnnotation(ElementAnnotation annotation) {
-    final value = annotation.computeConstantValue();
-    final type = value?.type;
-    return type != null && _obfusChecker.isExactlyType(type);
+  static void _validateSalt(
+    int? salt, {
+    required String source,
+    required String context,
+    required Element element,
+  }) {
+    if (salt != null && (salt < -0x80000000 || salt > 0xFFFFFFFF)) {
+      throw InvalidGenerationSourceError(
+        'Obfuscation salt at "$context" in "$source" must be a signed or '
+        'unsigned 32-bit integer.',
+        element: element,
+      );
+    }
+  }
+
+  static Map<String, int?> _fieldSalts(
+    ClassElement model, {
+    required String source,
+    required String context,
+  }) {
+    final result = <String, int?>{};
+    for (final member in <Element>[
+      ...?model.unnamedConstructor?.formalParameters,
+      ...model.fields,
+    ]) {
+      for (final annotation in member.metadata.annotations) {
+        final value = annotation.computeConstantValue();
+        if (value?.type == null || !_obfusChecker.isExactlyType(value!.type!)) {
+          continue;
+        }
+        final salt = value.getField('salt')?.toIntValue();
+        _validateSalt(
+          salt,
+          source: source,
+          context: '$context.${member.name}',
+          element: model,
+        );
+        result[member.name!] = salt ?? result[member.name];
+      }
+    }
+    return result;
   }
 
   String _companionFor(
     ClassElement classElement,
     Iterable<FormalParameterElement> params,
-    Set<String> obfuscatedFields,
-  ) {
+    Map<String, int?> obfuscatedSalts, {
+    required _ModelInspector modelInspector,
+  }) {
     final className = classElement.name!;
+    final classReference = _typeReference(
+      classElement.thisType,
+      modelInspector.rootElement,
+    );
     final companion = StringBuffer();
-    companion.writeln('/// Decoded view of [$className]\'s `@Obfus` fields.');
+    companion.writeln(
+      '/// Decoded view of [$className] and its obfuscated descendants.',
+    );
     companion.writeln('class ${className}Deobf {');
     companion.writeln('  const ${className}Deobf(this._o);');
     companion.writeln();
-    companion.writeln('  final $className _o;');
+    companion.writeln('  final $classReference _o;');
     companion.writeln();
     for (final param in params) {
       final name = param.name;
-      final typeName = _typeReference(param.type, classElement);
-      if (obfuscatedFields.contains(name)) {
-        companion.writeln('  $typeName get $name => _o.$name.deobf;');
+      final typeName = _typeReference(param.type, modelInspector.rootElement);
+      final nullable =
+          param.type.nullabilitySuffix == NullabilitySuffix.question;
+      if (obfuscatedSalts.containsKey(name)) {
+        final salt = obfuscatedSalts[name] ?? modelInspector.registrySalt;
+        final access = nullable ? '_o.$name?' : '_o.$name';
+        final decode = salt == 0
+            ? '$access.deobf'
+            : '$access.decode(salt: $salt)';
+        companion.writeln('  $typeName get $name => $decode;');
+      } else if (modelInspector.needsCompanionType(param.type)) {
+        final list = _isListType(param.type);
+        final modelType = list
+            ? (param.type as InterfaceType).typeArguments.single
+            : param.type;
+        final child = modelInspector.describe(
+          modelType,
+          context: '$className.$name',
+        );
+        final itemNullable =
+            modelType.nullabilitySuffix == NullabilitySuffix.question;
+        final childType = '${child.element.name}Deobf';
+        final viewType = list
+            ? 'List<$childType${itemNullable ? '?' : ''}>${nullable ? '?' : ''}'
+            : '$childType${nullable ? '?' : ''}';
+        final access = nullable ? '_o.$name?' : '_o.$name';
+        final value = list
+            ? '$access.map((e) => e${itemNullable ? '?' : ''}.deobf).toList(growable: false)'
+            : '$access.deobf';
+        companion.writeln('  $viewType get $name => $value;');
       } else {
         companion.writeln('  $typeName get $name => _o.$name;');
       }
@@ -457,8 +596,8 @@ class TomgGenerator extends GeneratorForAnnotation<TomgRegistry> {
       return _ResolvedValue(tomlValue.substring(1));
     }
 
-    final match = _environmentReference.firstMatch(tomlValue);
-    if (match == null) {
+    final reference = parseEnvironmentReference(tomlValue);
+    if (reference == null) {
       throw InvalidGenerationSourceError(
         'Invalid environment reference at "$context" in "$source": use '
         r'$VAR, $VAR=default, or $$ for a literal leading dollar sign.',
@@ -466,8 +605,8 @@ class TomgGenerator extends GeneratorForAnnotation<TomgRegistry> {
       );
     }
 
-    final variable = match.group(1)!;
-    final fallback = match.group(2);
+    final variable = reference.variable;
+    final fallback = reference.fallback;
     final resolved = _environment.containsKey(variable)
         ? _environment[variable]!
         : fallback;
@@ -507,6 +646,8 @@ class TomgGenerator extends GeneratorForAnnotation<TomgRegistry> {
     DartType dartType,
     Object? tomlValue, {
     required bool obfuscate,
+    int salt = 0,
+    bool isKey = false,
     required String source,
     required String context,
     required Element element,
@@ -603,7 +744,9 @@ class TomgGenerator extends GeneratorForAnnotation<TomgRegistry> {
         final rendered = _renderValue(
           param.type,
           object[name],
-          obfuscate: false,
+          obfuscate: description.obfuscatedSalts.containsKey(name),
+          salt:
+              description.obfuscatedSalts[name] ?? modelInspector.registrySalt,
           source: source,
           context: '$context.$name',
           element: element,
@@ -622,6 +765,42 @@ class TomgGenerator extends GeneratorForAnnotation<TomgRegistry> {
         object,
         canonical: (description.element.id, canonical),
         literal: '$reference(${args.join(', ')})',
+      );
+    }
+
+    if (tomlValue is String && tomlValue.startsWith(r'$?')) {
+      final reference = parseEnvironmentReference(tomlValue);
+      final scalar = _scalarTypeName(dartType);
+      if (reference == null ||
+          isKey ||
+          obfuscate ||
+          !['String', 'int', 'bool'].contains(scalar)) {
+        throw InvalidGenerationSourceError(
+          'Invalid compile-time --dart-define reference at "$context" in '
+          '"$source": supported only on non-key, non-obfuscated String, '
+          'int, and bool fields and list items, using \$?VAR or \$?VAR=default.',
+          element: element,
+        );
+      }
+      final variable = reference.variable;
+      final fallback = reference.fallback;
+      final converted = fallback == null
+          ? null
+          : parseCompileTimeDefault(fallback, scalar);
+      if (fallback != null && converted == null) {
+        throw InvalidGenerationSourceError(
+          'Environment variable "$variable" default at "$context" in '
+          '"$source" cannot be converted to $scalar.',
+          element: element,
+        );
+      }
+      final defaultArgument = fallback == null
+          ? ''
+          : ', defaultValue: ${converted is String ? _dartStringLiteral(converted) : converted}';
+      return _RenderedValue(
+        null,
+        literal:
+            'const $scalar.fromEnvironment(${_dartStringLiteral(variable)}$defaultArgument)',
       );
     }
 
@@ -675,7 +854,9 @@ class TomgGenerator extends GeneratorForAnnotation<TomgRegistry> {
             element: element,
           );
         }
-        final encoded = obfuscate ? TomgCodec.encodeString(value) : value;
+        final encoded = obfuscate
+            ? TomgCodec.encodeString(value, salt: salt)
+            : value;
         return _RenderedValue(
           value,
           literal: _dartStringLiteral(encoded),
@@ -689,7 +870,9 @@ class TomgGenerator extends GeneratorForAnnotation<TomgRegistry> {
             element: element,
           );
         }
-        final encoded = obfuscate ? TomgCodec.encodeInt(value) : value;
+        final encoded = obfuscate
+            ? TomgCodec.encodeInt(value, salt: salt)
+            : value;
         return _RenderedValue(
           value,
           literal: '$encoded',
@@ -704,7 +887,9 @@ class TomgGenerator extends GeneratorForAnnotation<TomgRegistry> {
             element: element,
           );
         }
-        final encoded = obfuscate ? TomgCodec.encodeDouble(numValue) : numValue;
+        final encoded = obfuscate
+            ? TomgCodec.encodeDouble(numValue, salt: salt)
+            : numValue;
         if (!obfuscate) {
           return _RenderedValue(
             numValue,
@@ -722,7 +907,7 @@ class TomgGenerator extends GeneratorForAnnotation<TomgRegistry> {
         final literal = encoded.toString();
         final reparsed = double.parse(literal);
         if (_doubleBits(reparsed) != _doubleBits(encoded) ||
-            _doubleBits(TomgCodec.decodeDouble(reparsed)) !=
+            _doubleBits(TomgCodec.decodeDouble(reparsed, salt: salt)) !=
                 _doubleBits(numValue)) {
           throw InvalidGenerationSourceError(
             'Cannot obfuscate double at "$context" without '
@@ -829,18 +1014,39 @@ class TomgGenerator extends GeneratorForAnnotation<TomgRegistry> {
 }
 
 final class _ModelDescription {
-  const _ModelDescription({required this.element, required this.namedParams});
+  const _ModelDescription({
+    required this.element,
+    required this.namedParams,
+    required this.obfuscatedSalts,
+    required this.needsCompanion,
+  });
 
   final ClassElement element;
   final Map<String, FormalParameterElement> namedParams;
+  final Map<String, int?> obfuscatedSalts;
+  final bool needsCompanion;
 }
 
 final class _ModelInspector {
-  _ModelInspector({required this.source, required this.rootElement})
-    : _active = <ClassElement>[rootElement];
+  _ModelInspector({
+    required this.source,
+    required this.rootElement,
+    required this.registrySalt,
+  }) : _active = <ClassElement>[rootElement];
 
   final String source;
   final ClassElement rootElement;
+  final int registrySalt;
+  Iterable<_ModelDescription> get models => _cache.values;
+
+  bool needsCompanionType(DartType type) {
+    if (_isList(type)) {
+      return needsCompanionType((type as InterfaceType).typeArguments.single);
+    }
+    if (!isModelType(type)) return false;
+    return describe(type, context: type.getDisplayString()).needsCompanion;
+  }
+
   final Map<ClassElement, _ModelDescription> _cache =
       <ClassElement, _ModelDescription>{};
   final List<ClassElement> _active;
@@ -925,20 +1131,22 @@ final class _ModelInspector {
     final params = <String, FormalParameterElement>{
       for (final param in ctor.formalParameters) param.name!: param,
     };
-    final obfuscated = <String>{
-      for (final field in classElement.fields)
-        if (field.metadata.annotations.any(_isObfus)) field.name!,
-      for (final param in ctor.formalParameters)
-        if (param.metadata.annotations.any(_isObfus)) param.name!,
-    };
-    if (obfuscated.isNotEmpty) {
-      final fields = obfuscated.toList()..sort();
-      throw InvalidGenerationSourceError(
-        '@Obfus is not supported inside nested model '
-        '"${classElement.name}" at "$context" in "$source" '
-        '(fields: ${fields.join(', ')}).',
-        element: rootElement,
-      );
+    final obfuscated = TomgGenerator._fieldSalts(
+      classElement,
+      source: source,
+      context: context,
+    );
+    for (final name in obfuscated.keys) {
+      final type = params[name]?.type;
+      if (type == null ||
+          !_isScalar(type) ||
+          (type as InterfaceType).element.name == 'bool') {
+        throw InvalidGenerationSourceError(
+          '@Obfus is not supported inside nested model "${classElement.name}" '
+          'at "$context.$name" in "$source" (${type?.getDisplayString()}).',
+          element: rootElement,
+        );
+      }
     }
 
     _active.add(classElement);
@@ -949,9 +1157,26 @@ final class _ModelInspector {
     } finally {
       _active.removeLast();
     }
+    final needsCompanion =
+        obfuscated.isNotEmpty ||
+        params.values.any((param) => needsCompanionType(param.type));
+    if (needsCompanion &&
+        !classElement.allSupertypes.any(
+          (type) => TypeChecker.typeNamed(Obfuscated).isExactlyType(type),
+        )) {
+      throw InvalidGenerationSourceError(
+        '@Obfus inside nested model "${classElement.name}" at "$context" '
+        '(fields: ${obfuscated.keys.map((name) => '$context.$name').join(', ')}) '
+        'in "$source" must implement Obfuscated<${classElement.name}Deobf> '
+        'and expose a typed deobf getter.',
+        element: rootElement,
+      );
+    }
     final description = _ModelDescription(
       element: classElement,
       namedParams: Map<String, FormalParameterElement>.unmodifiable(params),
+      obfuscatedSalts: Map.unmodifiable(obfuscated),
+      needsCompanion: needsCompanion,
     );
     _cache[classElement] = description;
     return description;
@@ -983,11 +1208,6 @@ final class _ModelInspector {
       type is InterfaceType &&
       type.element.library.isDartCore &&
       type.element.name == 'List';
-
-  bool _isObfus(ElementAnnotation annotation) {
-    final type = annotation.computeConstantValue()?.type;
-    return type != null && TomgGenerator._obfusChecker.isExactlyType(type);
-  }
 }
 
 final class _ResolvedValue {

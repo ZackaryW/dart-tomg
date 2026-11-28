@@ -6,6 +6,8 @@ part of 'api_endpoints.dart';
 // TomgGenerator
 // **************************************************************************
 
+// ignore_for_file: type=lint
+
 const Map<String, ApiEndpoint> $ApiEndpoint = <String, ApiEndpoint>{
   "OVP1ggIYyw==": ApiEndpoint(
     id: "OVP1ggIYyw==",
@@ -29,7 +31,7 @@ const Map<String, ApiEndpoint> $ApiEndpoint = <String, ApiEndpoint>{
   ),
 };
 
-/// Decoded view of [ApiEndpoint]'s `@Obfus` fields.
+/// Decoded view of [ApiEndpoint] and its obfuscated descendants.
 class ApiEndpointDeobf {
   const ApiEndpointDeobf(this._o);
 

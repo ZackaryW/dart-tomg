@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:yaml/yaml.dart';
 
 void main() {
   test(
@@ -53,8 +54,7 @@ dependencies:
 dev_dependencies:
   tomgen:
     path: ${p.join(workspace.path, 'tomgen')}
-  build_runner: ^2.16.1
-dependency_overrides:
+${_verificationDependencies(workspace)}dependency_overrides:
   tomg:
     path: ${p.join(workspace.path, 'tomg')}
 ''');
@@ -65,6 +65,7 @@ dependency_overrides:
         }
 
         await _run(root, <String>['pub', 'get']);
+        _expectVerificationStack(workspace, root);
         await _run(root, <String>['run', 'tomgen', ...fixture.initArguments]);
         expect(
           File(p.join(root.path, 'pubspec.yaml')).readAsStringSync(),
@@ -144,8 +145,7 @@ dependencies:
 dev_dependencies:
   tomgen:
     path: ${p.join(repository.path, 'tomgen')}
-  build_runner: ^2.16.1
-dependency_overrides:
+${_verificationDependencies(repository)}dependency_overrides:
   tomg:
     path: ${p.join(repository.path, 'tomg')}
 ''');
@@ -184,6 +184,7 @@ void main() {
 ''');
 
   await _run(workspace, <String>['pub', 'get']);
+  _expectVerificationStack(repository, workspace);
   await _run(consumer, <String>['run', 'tomgen', 'build']);
   final model = File(p.join(consumer.path, 'lib', 'generated', 'tenants.dart'));
   final registry = File(
@@ -356,6 +357,61 @@ Directory _workspaceRoot() {
     }
     directory = parent;
   }
+}
+
+void _expectVerificationStack(Directory repository, Directory consumer) {
+  final source =
+      loadYaml(File(p.join(repository.path, 'pubspec.yaml')).readAsStringSync())
+          as YamlMap;
+  final pins = source['dev_dependencies'];
+  if (pins is! YamlMap) return;
+  final lock =
+      loadYaml(File(p.join(consumer.path, 'pubspec.lock')).readAsStringSync())
+          as YamlMap;
+  final packages = lock['packages'] as YamlMap;
+  for (final name in [
+    'analyzer',
+    'build',
+    'source_gen',
+    'dart_style',
+    'build_runner',
+    'build_test',
+    'test',
+  ]) {
+    final pin = pins[name];
+    if (pin is String && RegExp(r'^\d+\.\d+\.\d+$').hasMatch(pin)) {
+      expect(
+        (packages[name] as YamlMap)['version'],
+        pin,
+        reason: 'Isolated consumer must resolve verification pin $name:$pin',
+      );
+    }
+  }
+}
+
+String _verificationDependencies(Directory repository) {
+  final document =
+      loadYaml(File(p.join(repository.path, 'pubspec.yaml')).readAsStringSync())
+          as YamlMap;
+  final development = document['dev_dependencies'];
+  final constraints = <String, String>{'build_runner': '>=2.15.0 <3.0.0'};
+  if (development is YamlMap) {
+    for (final name in [
+      'analyzer',
+      'build',
+      'source_gen',
+      'dart_style',
+      'build_runner',
+      'build_test',
+      'test',
+    ]) {
+      final value = development[name];
+      if (value is String) constraints[name] = value;
+    }
+  }
+  return constraints.entries
+      .map((entry) => '  ${entry.key}: "${entry.value}"\n')
+      .join();
 }
 
 Future<void> _run(Directory root, List<String> arguments) async {

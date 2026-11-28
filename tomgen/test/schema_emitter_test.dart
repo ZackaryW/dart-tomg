@@ -17,6 +17,151 @@ void main() {
   setUp(() => package = TestPackage.create(name: 'schema_example'));
   tearDown(() => package.dispose());
 
+  test('nested obfuscation propagates companions and registry salt', () {
+    final schema = _schema(
+      package,
+      model: 'Service',
+      toml: '''
+[__tomg]
+obfuscate = ["database.credentials.password", "replicas.token"]
+salt = 305419896
+[one]
+id = "one"
+database = { credentials = { password = "secret" }, host = "db" }
+replicas = [{ token = "replica-secret" }]
+[two]
+id = "two"
+''',
+    );
+    final output = TomgenEmitter()
+        .emit(schema, packageName: 'schema_example')
+        .replaceAll(RegExp(r'\s+'), ' ');
+    for (final name in [
+      'Service',
+      'ServiceDatabase',
+      'ServiceDatabaseCredentials',
+      'ServiceReplicasItem',
+    ]) {
+      expect(
+        output,
+        contains('class $name implements Obfuscated<${name}Deobf>'),
+      );
+      expect(output, contains('${name}Deobf get deobf => ${name}Deobf(this)'));
+    }
+    expect(output, contains('salt: 305419896'));
+    expect(output, contains('@Obfus() required this.password'));
+    expect(output, contains('@Obfus() required this.token'));
+    expect(output, isNot(contains('replica-secret')));
+    expect(output, isNot(contains('"secret"')));
+    expect(_field(schema, 'database').nullable, isTrue);
+  });
+
+  test('rejects invalid nested obfuscation paths and targets', () {
+    for (final path in [
+      'database.missing',
+      'database',
+      'database.enabled',
+      'database.labels',
+      'replicas',
+      'replicas.missing',
+      'database..password',
+    ]) {
+      expect(
+        () => _schema(
+          package,
+          toml:
+              '''
+[__tomg]
+obfuscate = ["$path"]
+[one]
+id = "one"
+database = { password = "secret", enabled = true, labels = ["x"] }
+replicas = [{ token = "secret" }]
+''',
+        ),
+        throwsA(
+          isA<TomgenException>().having(
+            (e) => e.message,
+            'field path',
+            contains(path),
+          ),
+        ),
+      );
+    }
+  });
+
+  test('environment references adopt literal and default type evidence', () {
+    final schema = _schema(
+      package,
+      toml: r'''
+[one]
+id = "one"
+port = "$?PORT=8080"
+enabled = "$?ENABLED=true"
+labels = ["$?LABEL="]
+ports = ["$?PORT=8080", 80]
+flags = ["$?FLAG", false]
+text = "$?TEXT=42"
+[two]
+id = "$$?literal"
+port = 80
+''',
+      defaults: 'enabled = true',
+    );
+    expect(_field(schema, 'port').dartType, 'int');
+    expect(_field(schema, 'enabled').dartType, 'bool');
+    expect(_field(schema, 'labels').type.dartType, 'List<String>');
+    expect(_field(schema, 'ports').type.dartType, 'List<int>');
+    expect(_field(schema, 'flags').type.dartType, 'List<bool>');
+    expect(_field(schema, 'text').type.dartType, 'String');
+  });
+
+  test('rejects unsupported compile-time schema references contextually', () {
+    for (final fixture in [
+      (
+        toml:
+            r'[one]'
+            '\n'
+            r'id = "$?ID"',
+        defaults: '',
+      ),
+      (
+        toml: '[one]\nid = "one"\nvalue = "\$?PORT=oops"',
+        defaults: 'value = 80',
+      ),
+      (
+        toml: '[one]\nid = "one"\nvalue = "\$?FLAG=yes"',
+        defaults: 'value = true',
+      ),
+      (toml: '[one]\nid = "one"\nvalue = "\$?RATE"', defaults: 'value = 1.5'),
+      (
+        toml:
+            '[__tomg]\nobfuscate = ["value"]\n[one]\nid = "one"\nvalue = "\$?SECRET"',
+        defaults: '',
+      ),
+      (toml: '[one]\nid = "one"\nvalue = ["\$?1BAD"]', defaults: ''),
+    ]) {
+      expect(
+        () => _schema(package, toml: fixture.toml, defaults: fixture.defaults),
+        throwsA(
+          isA<TomgenException>().having(
+            (e) => e.message,
+            'context',
+            allOf(contains('items'), contains('one'), contains('field')),
+          ),
+        ),
+      );
+    }
+    expect(
+      () => _schema(
+        package,
+        toml: '[one]\nid = "one"\nvalue = "\$?MODE"',
+        enums: '[targets.items.enums.value]\nname = "Mode"\nvalues = ["live"]',
+      ),
+      throwsA(isA<TomgenException>()),
+    );
+  });
+
   test('infers scalars, numeric widening, optional fields, and defaults', () {
     final schema = _schema(
       package,
@@ -280,6 +425,13 @@ values = ["https", "grpc"]
     expect(output, contains('class ServiceDatabase'));
     expect(output, contains('class ServiceReplicasItem'));
     expect(output, contains('final List<ServiceReplicasItem> replicas;'));
+    for (final model in schema.models) {
+      expect(output, contains('other is ${model.name}'));
+      expect(output, contains("'${model.name}("));
+    }
+    expect(output, contains('tomgEquals(replicas, other.replicas)'));
+    expect(output, contains('tomgHash(replicas)'));
+    expect(output, startsWith('$generatedNotice// ignore_for_file: type=lint'));
   });
 
   test('rejects conflicting structured shapes with the full field path', () {

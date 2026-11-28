@@ -6,3 +6,4 @@ export 'src/annotations.dart';
 export 'src/codec.dart';
 export 'src/deobf.dart';
 export 'src/obfuscated.dart';
+export 'src/equality.dart';

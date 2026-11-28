@@ -1,5 +1,10 @@
 # Publishing tomg and tomgen
 
+Maintainer checklist for validating and publishing the two packages in this
+workspace. For user-facing release history and upgrade instructions, start with
+[CHANGELOG.md](CHANGELOG.md), [tomg/CHANGELOG.md](tomg/CHANGELOG.md), and
+[tomgen/CHANGELOG.md](tomgen/CHANGELOG.md).
+
 This repo holds two packages. When both advance, they must be published **in
 order**, because `tomgen` depends on `tomg`:
 
@@ -11,7 +16,7 @@ order**, because `tomgen` depends on `tomg`:
 ```
 
 The repository is a Pub workspace. `tomgen` declares the publishable hosted
-constraint `tomg: ^0.2.0`, while workspace resolution automatically uses the
+constraint `tomg: ^0.3.0`, while workspace resolution automatically uses the
 local `tomg` package during development. No manifest rewriting is required.
 
 ## Validate the workspace
@@ -48,22 +53,25 @@ files, so perform release dry runs from the exact commit intended for release.
 
 ## Verify declared lower bounds
 
-The dedicated CI job pins only the generator stack whose public lower bounds
-tomgen declares. Reproduce it from a scratch checkout so the temporary workspace
-override never affects the working repository:
+The dedicated CI job pins the declared generator lower bounds together with
+compatible development runner/test versions, using normal constraints so Pub
+checks transitive compatibility. Isolated consumer tests inherit these pins.
+Reproduce it from a scratch checkout so temporary manifest pins never affect
+the working repository:
 
 ```sh
 scratch_dir="$(mktemp -d)"
 git archive HEAD | tar -x -C "$scratch_dir"
 cd "$scratch_dir"
 cp -R example/lib/generated "$scratch_dir/generated-before"
-printf '%s\n' \
-  'dependency_overrides:' \
-  '  analyzer: 10.0.1' \
-  '  source_gen: 4.2.3' \
-  '  dart_style: 3.1.7' \
-  '  test: 1.31.0' \
-  > pubspec_overrides.yaml
+dart pub add --dev \
+  analyzer:10.0.1 \
+  build:4.0.4 \
+  source_gen:4.2.3 \
+  dart_style:3.1.7 \
+  build_runner:2.15.0 \
+  build_test:3.5.15 \
+  test:1.31.0
 dart pub get
 dart analyze
 dart test tomgen
@@ -75,23 +83,54 @@ cd ..
 diff -ru "$scratch_dir/generated-before" example/lib/generated
 ```
 
-The expected 0.2.1 baseline is 107 tomgen tests, 3 isolated-consumer tests, 9
-example tests, and no generated example diff. Remove the scratch directory
-after inspection.
+Both stacks must pass analysis, generator and isolated-consumer tests, and
+example generation and tests with identical generated output. Inspect temporary
+files and remove the scratch directory after verification.
 
-## Releasing tomgen 0.2.1
+## Prepare release notes
 
-Version 0.2.1 fixes workspace boundary discovery for glob members such as
-`apps/*`. It changes only the generator package; `tomg` remains at 0.2.0 and
-already satisfies tomgen's hosted dependency constraint. Complete the default
-and lowest-bounds gates, then publish `tomgen` 0.2.1.
+Each publishable package keeps its own `CHANGELOG.md`; pub.dev displays that
+file on the package's Changelog tab. The root changelog groups workspace changes by version and links to the
+package histories.
 
-The publication dry run is already part of validation. Publish only after every
-gate passes:
+Before a release:
+
+1. Give each version its own section. Follow the
+   [Dart changelog format](https://dart.dev/tools/pub/package-layout#changelog):
+   version headings use a consistent level (H1 or H2) and contain the package
+   version, optionally prefixed with `v`. This repository uses H2 headings such
+   as `## 0.3.0`, followed by a single flat bullet list. Do not add category
+   subheadings or nested lists; include breaking-change and upgrade information
+   directly in the relevant bullets.
+2. Match each package's version heading to its `pubspec.yaml` version.
+3. Describe user-visible additions, changes, fixes, and removals. Call out
+   breaking changes and explain migration for dependency floors, public APIs,
+   generated behavior, and persisted-data compatibility when applicable.
+4. Update the root entry for the same version. Preserve previous version notes.
+   Dates are optional; record an actual date only after publication succeeds.
+
+## Publish the verified packages
+
+When both packages advance, publish the runtime first:
+
+```sh
+dart pub -C tomg publish
+```
+
+Verify that the runtime version is available from pub.dev and resolves in a clean
+hosted consumer without a local path override. Then publish the generator:
 
 ```sh
 dart pub -C tomgen publish
 ```
+
+For the upcoming 0.3.0 release, `tomgen` requires `tomg: ^0.3.0`. Workspace
+resolution uses the local runtime, so passing workspace tests or publication
+previews does not establish hosted runtime availability.
+
+For an uncommitted change, use a clean temporary snapshot for publication dry
+runs; do not suppress warnings. A generated-output diff should compare against
+the newly regenerated release snapshot, rather than the preceding release.
 
 ## Releasing a new version of both
 

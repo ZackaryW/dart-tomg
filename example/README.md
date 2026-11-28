@@ -21,11 +21,13 @@ metadata directly in `g.toml` and the TOML files. Running `tomgen init` against
 the completed example intentionally reports a conflict because initialization
 does not merge into an established manifest.
 
-It contains two focused registries:
+It contains three focused registries:
 
 - `ApiEndpoint` demonstrates scalar fields, defaults, environment fallback,
   TOML obfuscation metadata, a ciphertext-keyed registry, generated `@Obfus`
   declarations, ciphertext storage, and typed decoded access.
+- `AppSettings` demonstrates `$?VAR` compile-time configuration, custom registry
+  salts, and nullable nested objects and model lists with decoded companions.
 - `ServicePlan` demonstrates enum keys, scalar and enum lists, an
   environment-backed list item, and an optional nullable field.
 
@@ -47,7 +49,7 @@ dart run tomgen clean
 dart run tomgen generate
 ```
 
-The root manifest contains both example targets:
+The root manifest contains the example targets:
 
 ```toml
 version = 1
@@ -87,7 +89,7 @@ candidate with `TomgCodec.encodeString(id)` before indexing the map.
 
 The consumer's `build.yaml` makes external TOML visible to build_runner. The
 initializer adds the selected file automatically; this example widens that
-entry to `config/**` for both targets:
+entry to `config/**` for all targets:
 
 ```yaml
 targets:
@@ -99,3 +101,15 @@ targets:
       - test/**
       - config/**
 ```
+
+Generated models compare by field value, including their nested models and lists.
+The example enables strict lint rules and includes generated parts in analysis.
+Try compile-time configuration without regenerating:
+
+```sh
+dart run -DTOMG_APP_HOST=https://custom.example.com -DTOMG_APP_PORT=9090 bin/defines.dart
+```
+
+The salted example exposes `settings.deobf.database?.password` and
+`settings.deobf.replicas?.first.token`. These are runtime decoded views; stored
+fields remain constant ciphertext.

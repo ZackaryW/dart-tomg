@@ -4,6 +4,42 @@ import 'package:test/test.dart';
 import 'package:tomg/tomg.dart';
 
 void main() {
+  test('zero salt preserves the original ciphertext format', () {
+    expect(TomgCodec.encodeString('secret', salt: 0), 'KVnylUoZ');
+    expect(TomgCodec.encodeInt(42, salt: 0), 42 ^ 0x6D2FB814);
+    expect(
+      _doubleBits(TomgCodec.encodeDouble(3.14, salt: 0)),
+      _doubleBits(3.14) ^ 0x5A3C91E76D2FB814,
+    );
+  });
+
+  test(
+    'custom salts diversify ciphertext and round-trip through extensions',
+    () {
+      for (final salt in [1, 42, 0x12345678, 0xFFFFFFFF, -1, -0x80000000]) {
+        final text = TomgCodec.encodeString('héllo 🎉', salt: salt);
+        expect(text, isNot(TomgCodec.encodeString('héllo 🎉')));
+        expect(text.decode(salt: salt), 'héllo 🎉');
+        for (final value in [0, 42, -42]) {
+          final encoded = TomgCodec.encodeInt(value, salt: salt);
+          expect(encoded, isNot(TomgCodec.encodeInt(value)));
+          expect(encoded.decode(salt: salt), value);
+        }
+        for (final value in [0.0, -0.0, 3.14, -1.5, double.minPositive]) {
+          final encoded = TomgCodec.encodeDouble(value, salt: salt);
+          expect(
+            _doubleBits(encoded),
+            isNot(_doubleBits(TomgCodec.encodeDouble(value))),
+          );
+          expect(_doubleBits(encoded.decode(salt: salt)), _doubleBits(value));
+        }
+      }
+      expect(
+        TomgCodec.encodeString('x', salt: -1),
+        TomgCodec.encodeString('x', salt: 0xFFFFFFFF),
+      );
+    },
+  );
   group('TomgCodec.encodeString / decodeString', () {
     test('round-trips arbitrary strings', () {
       for (final value in <String>[

@@ -1,13 +1,9 @@
+import '../environment_reference.dart';
 import '../registry_document.dart';
 import 'config.dart';
 import 'errors.dart';
 
 enum TomgenScalarKind { string, integer, doubleValue, boolean }
-
-final RegExp _environmentReference = RegExp(
-  r'^\$[A-Za-z_][A-Za-z0-9_]*(?:=.*)?$',
-  dotAll: true,
-);
 
 /// A dotted field path with optional list indices for precise diagnostics.
 final class TomgenPath {
@@ -127,11 +123,20 @@ final class TomgenSchema {
     required this.target,
     required this.models,
     required this.enumDeclarations,
+    this.salt,
   });
 
   final TomgenTarget target;
   final List<TomgenModel> models;
   final List<TomgenEnumConfig> enumDeclarations;
+  final int? salt;
+
+  bool needsCompanion(TomgenModel model) => model.fields.any((field) {
+    if (field.obfuscated) return true;
+    final childName = (field.type.itemType ?? field.type).modelName;
+    return childName != null &&
+        needsCompanion(models.singleWhere((child) => child.name == childName));
+  });
 
   TomgenModel get rootModel => models.singleWhere((model) => model.isRoot);
   List<TomgenField> get fields => rootModel.fields;
@@ -202,9 +207,12 @@ final class _SchemaInference {
       }
     }
 
-    final knownRootFields = root.fields.map((field) => field.name).toSet();
+    final knownFields = {
+      for (final model in _models)
+        for (final field in model.fields) model.path.field(field.name).dotted,
+    };
     for (final name in document.obfuscatedFields ?? const <String>{}) {
-      if (!knownRootFields.contains(name)) {
+      if (!knownFields.contains(name)) {
         throw TomgenException(
           'Target "${target.name}" obfuscation metadata names unknown field '
           '"$name".',
@@ -225,6 +233,7 @@ final class _SchemaInference {
     ]..sort((a, b) => a.name.compareTo(b.name));
     return TomgenSchema(
       target: target,
+      salt: document.salt,
       models: List<TomgenModel>.unmodifiable(<TomgenModel>[...nested, root]),
       enumDeclarations: List<TomgenEnumConfig>.unmodifiable(declarations),
     );
@@ -404,13 +413,53 @@ final class _SchemaInference {
           'list.',
         );
       }
-      final obfuscated =
-          isRoot && (document.obfuscatedFields?.contains(fieldName) ?? false);
+      final obfuscated = document.obfuscatedFields?.contains(dotted) ?? false;
       if (obfuscated && !type.canObfuscate) {
         throw TomgenException(
-          'Target "${target.name}" obfuscation field "$fieldName" has '
+          'Target "${target.name}" obfuscation field "$dotted" has '
           'unsupported type ${type.dartType}.',
         );
+      }
+      for (final located in fieldValues) {
+        final items = located.value is List
+            ? located.value as List
+            : [located.value];
+        final itemType = type.itemType ?? type;
+        for (var index = 0; index < items.length; index++) {
+          final item = items[index];
+          if (item is! String || !item.startsWith(r'$?')) continue;
+          final context = located.value is List
+              ? located.path.index(index).toString()
+              : located.path.toString();
+          final reference = parseEnvironmentReference(item);
+          final scalar = itemType.scalar;
+          if (reference == null ||
+              (isRoot && fieldName == target.key) ||
+              obfuscated ||
+              itemType.enumConfig != null ||
+              ![
+                TomgenScalarKind.string,
+                TomgenScalarKind.integer,
+                TomgenScalarKind.boolean,
+              ].contains(scalar)) {
+            throw TomgenException(
+              'Target "${target.name}", source "${target.sourceRelative}", '
+              'table "${located.table}", field "$context": compile-time '
+              '--dart-define references require non-key, non-obfuscated '
+              'String, int, or bool fields and list items with valid names.',
+            );
+          }
+          final fallback = reference.fallback;
+          if (fallback != null &&
+              parseCompileTimeDefault(fallback, itemType.dartType) == null) {
+            throw TomgenException(
+              'Target "${target.name}", source "${target.sourceRelative}", '
+              'table "${located.table}", field "$context": environment '
+              'variable "${reference.variable}" default cannot be converted '
+              'to ${itemType.dartType}.',
+            );
+          }
+        }
       }
       fields.add(
         TomgenField(
@@ -489,7 +538,7 @@ final class _SchemaInference {
         'list shapes.',
       );
     }
-    return _InferredShape(kind, scalar);
+    return _InferredShape(kind, scalar ?? TomgenScalarKind.string);
   }
 
   void _validateEnumValues(
@@ -502,7 +551,9 @@ final class _SchemaInference {
           ? located.value as List
           : <Object?>[located.value];
       for (final item in items) {
-        if (item is! String || _environmentReference.hasMatch(item)) continue;
+        if (item is! String || parseEnvironmentReference(item) != null) {
+          continue;
+        }
         if (!config.values.contains(item)) {
           throw TomgenException(
             'Target "${target.name}" enum field "$path" has invalid value '
@@ -577,6 +628,9 @@ final class _ObjectOccurrence {
 
 _ObservedShape _observe(_LocatedValue located, {required String target}) {
   final value = located.value;
+  if (value is String && parseEnvironmentReference(value) != null) {
+    return const _ObservedShape(_ShapeKind.scalar, null);
+  }
   final scalar = _scalarKind(value);
   if (scalar != null) return _ObservedShape(_ShapeKind.scalar, scalar);
   if (value is Map) {
@@ -616,6 +670,7 @@ _ObservedShape _observe(_LocatedValue located, {required String target}) {
           'uses an unsupported nested or heterogeneous list.',
         );
       }
+      if (item is String && parseEnvironmentReference(item) != null) continue;
       final itemScalar = _scalarKind(item);
       if (itemScalar == null) {
         throw TomgenException(

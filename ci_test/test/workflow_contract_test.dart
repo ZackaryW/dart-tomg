@@ -53,9 +53,30 @@ void main() {
     );
     expect(
       _validateWorkflow(
-        workflow.replaceFirst('  analyzer: 10.0.1', '  analyzer: 10.0.2'),
+        workflow.replaceFirst('  build:4.0.4', '  build:5.0.0'),
       ),
-      contains(contains('analyzer: 10.0.1')),
+      contains(contains('build:4.0.4')),
+    );
+    expect(
+      _validateWorkflow(
+        workflow.replaceFirst('build_test:3.5.15', 'build_test:3.5.23'),
+      ),
+      contains(contains('build_test:3.5.15')),
+    );
+    expect(
+      _validateWorkflow(
+        workflow.replaceFirst(
+          'dart pub add --dev',
+          'printf dependency_overrides:',
+        ),
+      ),
+      contains(contains('must not override')),
+    );
+    expect(
+      _validateWorkflow(
+        workflow.replaceFirst('  analyzer:10.0.1', '  analyzer:10.0.2'),
+      ),
+      contains(contains('analyzer:10.0.1')),
     );
   });
 }
@@ -185,12 +206,27 @@ List<String> _validateWorkflow(String source) {
     if (run is String) lowestCommands.add(run.trim());
   }
   for (final pin in <String>[
-    'analyzer: 10.0.1',
-    'source_gen: 4.2.3',
-    'dart_style: 3.1.7',
-    'test: 1.31.0',
+    'analyzer:10.0.1',
+    'build:4.0.4',
+    'source_gen:4.2.3',
+    'dart_style:3.1.7',
+    'test:1.31.0',
+    'build_runner:2.15.0',
+    'build_test:3.5.15',
   ]) {
-    if (!source.contains(pin)) issues.add('Lowest-bounds job must pin $pin.');
+    if (!lowestCommands.any((command) => command.contains(pin))) {
+      issues.add('Lowest-bounds job must pin $pin.');
+    }
+  }
+  if (!lowestCommands.any(
+    (command) => command.startsWith('dart pub add --dev'),
+  )) {
+    issues.add('Lowest-bounds must pin normal development dependencies.');
+  }
+  if (lowestCommands.any(
+    (command) => command.contains('dependency_overrides:'),
+  )) {
+    issues.add('Lowest-bounds must not override transitive compatibility.');
   }
   for (final command in <String>[
     'dart pub get',

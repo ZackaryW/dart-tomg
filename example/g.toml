@@ -24,3 +24,8 @@ values = ["starter", "enterprise"]
 [targets.service_plans.enums.transports]
 name = "Transport"
 values = ["https", "grpc"]
+
+[targets.app_settings]
+source = "config/app_settings.toml"
+model = "AppSettings"
+key = "id"

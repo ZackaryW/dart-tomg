@@ -52,53 +52,60 @@ key = "code"
     expect(err.toString(), isEmpty);
   });
 
-  test('build runs generation first and forwards process arguments', () async {
-    final calls = <String>[];
-    final out = StringBuffer();
-    final exit = await TomgenApp(
-      workingDirectory: package.root,
-      out: out,
-      err: StringBuffer(),
-      processRunner:
-          (executable, arguments, {required workingDirectory}) async {
-            expect(
-              File(
-                p.join(package.root.path, 'lib/generated/alpha.dart'),
-              ).existsSync(),
-              isTrue,
-            );
-            calls.add('$executable|$workingDirectory|${arguments.join('|')}');
-            return 23;
-          },
-    ).run(<String>['build', '--', '--delete-conflicting-outputs']);
-    expect(exit, 23);
-    expect(calls, hasLength(1));
-    expect(
-      calls.single,
-      contains('|run|build_runner|build|--delete-conflicting-outputs'),
+  for (final command in ['build', 'watch']) {
+    test(
+      '$command runs generation first and forwards process arguments',
+      () async {
+        final calls = <String>[];
+        final out = StringBuffer();
+        final exit = await TomgenApp(
+          workingDirectory: package.root,
+          out: out,
+          err: StringBuffer(),
+          processRunner:
+              (executable, arguments, {required workingDirectory}) async {
+                expect(
+                  File(
+                    p.join(package.root.path, 'lib/generated/alpha.dart'),
+                  ).existsSync(),
+                  isTrue,
+                );
+                calls.add(
+                  '$executable|$workingDirectory|${arguments.join('|')}',
+                );
+                return 23;
+              },
+        ).run(<String>[command, '--', '--delete-conflicting-outputs']);
+        expect(exit, 23);
+        expect(calls, hasLength(1));
+        expect(
+          calls.single,
+          contains('|run|build_runner|$command|--delete-conflicting-outputs'),
+        );
+        expect(calls.single, contains(package.root.path));
+        expect(out.toString(), contains('Running build_runner'));
+      },
     );
-    expect(calls.single, contains(package.root.path));
-    expect(out.toString(), contains('Running build_runner'));
-  });
 
-  test('phase-one failure blocks the build process', () async {
-    File(p.join(package.root.path, 'g.toml')).deleteSync();
-    var called = false;
-    final err = StringBuffer();
-    final exit = await TomgenApp(
-      workingDirectory: package.root,
-      out: StringBuffer(),
-      err: err,
-      processRunner:
-          (executable, arguments, {required workingDirectory}) async {
-            called = true;
-            return 0;
-          },
-    ).run(<String>['build']);
-    expect(exit, 1);
-    expect(called, isFalse);
-    expect(err.toString(), contains('Missing generation manifest'));
-  });
+    test('phase-one failure blocks the $command process', () async {
+      File(p.join(package.root.path, 'g.toml')).deleteSync();
+      var called = false;
+      final err = StringBuffer();
+      final exit = await TomgenApp(
+        workingDirectory: package.root,
+        out: StringBuffer(),
+        err: err,
+        processRunner:
+            (executable, arguments, {required workingDirectory}) async {
+              called = true;
+              return 0;
+            },
+      ).run(<String>[command]);
+      expect(exit, 1);
+      expect(called, isFalse);
+      expect(err.toString(), contains('Missing generation manifest'));
+    });
+  }
 
   test('one invalid target leaves every model output unchanged', () async {
     package.write('config/beta.toml', '[two]\ncode = [["bad"]]\n');

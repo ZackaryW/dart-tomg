@@ -12,12 +12,19 @@ final class TomgDocumentException implements Exception {
 
 /// Registry rows plus optional generator metadata removed from their document.
 final class TomgRegistryDocument {
-  TomgRegistryDocument({required this.rows, required this.obfuscatedFields});
+  TomgRegistryDocument({
+    required this.rows,
+    required this.obfuscatedFields,
+    this.salt,
+  });
 
   final Map<String, Map<String, dynamic>> rows;
 
   /// `null` means no `__tomg` table; an empty set is an explicit declaration.
   final Set<String>? obfuscatedFields;
+
+  /// Optional signed or unsigned 32-bit registry obfuscation salt.
+  final int? salt;
 
   static TomgRegistryDocument parse(String content, {required String source}) {
     final Map<String, dynamic> document;
@@ -36,7 +43,8 @@ final class TomgRegistryDocument {
     required String source,
   }) {
     final document = Map<String, dynamic>.of(parsed);
-    final obfuscatedFields = _removeMetadata(document, source: source);
+    final metadata = _removeMetadata(document, source: source);
+    final obfuscatedFields = metadata.fields;
     final rows = <String, Map<String, dynamic>>{};
     for (final entry in document.entries) {
       if (entry.value is! Map) {
@@ -55,17 +63,18 @@ final class TomgRegistryDocument {
     }
     return TomgRegistryDocument(
       rows: Map.unmodifiable(rows),
+      salt: metadata.salt,
       obfuscatedFields: obfuscatedFields == null
           ? null
           : Set.unmodifiable(obfuscatedFields),
     );
   }
 
-  static Set<String>? _removeMetadata(
+  static ({Set<String>? fields, int? salt}) _removeMetadata(
     Map<String, dynamic> document, {
     required String source,
   }) {
-    if (!document.containsKey('__tomg')) return null;
+    if (!document.containsKey('__tomg')) return (fields: null, salt: null);
     final rawMetadata = document.remove('__tomg');
     if (rawMetadata is! Map) {
       throw TomgDocumentException(
@@ -79,10 +88,10 @@ final class TomgRegistryDocument {
     }
     final metadata = Map<String, dynamic>.from(rawMetadata);
     for (final key in metadata.keys) {
-      if (key != 'obfuscate') {
+      if (key != 'obfuscate' && key != 'salt') {
         throw TomgDocumentException(
           'Unknown metadata key "__tomg.$key" in "$source"; the reserved '
-          '"__tomg" table supports only "obfuscate".',
+          '"__tomg" table supports only "obfuscate" and "salt".',
         );
       }
     }
@@ -90,6 +99,14 @@ final class TomgRegistryDocument {
       throw TomgDocumentException(
         'Reserved metadata table "__tomg" in "$source" is missing required '
         'key "obfuscate".',
+      );
+    }
+    final rawSalt = metadata['salt'];
+    if (metadata.containsKey('salt') &&
+        (rawSalt is! int || rawSalt < -0x80000000 || rawSalt > 0xFFFFFFFF)) {
+      throw TomgDocumentException(
+        'Expected "__tomg.salt" in "$source" to be a signed or unsigned '
+        '32-bit integer.',
       );
     }
     final rawFields = metadata['obfuscate'];
@@ -115,6 +132,6 @@ final class TomgRegistryDocument {
         );
       }
     }
-    return fields;
+    return (fields: fields, salt: rawSalt as int?);
   }
 }

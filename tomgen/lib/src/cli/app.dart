@@ -7,7 +7,7 @@ import 'errors.dart';
 import 'generator.dart';
 import 'initializer.dart';
 
-enum TomgenCommand { init, generate, build, clean, help }
+enum TomgenCommand { init, generate, build, watch, clean, help }
 
 final class TomgenInvocation {
   const TomgenInvocation(
@@ -31,6 +31,7 @@ final class TomgenInvocation {
       'init' => TomgenCommand.init,
       'generate' => TomgenCommand.generate,
       'build' => TomgenCommand.build,
+      'watch' => TomgenCommand.watch,
       'clean' => TomgenCommand.clean,
       final unknown => throw TomgenException('Unknown command "$unknown".'),
     };
@@ -65,10 +66,10 @@ final class TomgenInvocation {
     if (parsed.flag('help')) {
       return const TomgenInvocation(TomgenCommand.help, <String>[]);
     }
-    if (command != TomgenCommand.build && forwarded.isNotEmpty) {
-      throw TomgenException(
-        'Only the build command accepts arguments after --.',
-      );
+    if (command != TomgenCommand.build &&
+        command != TomgenCommand.watch &&
+        forwarded.isNotEmpty) {
+      throw TomgenException('Only build and watch accept arguments after --.');
     }
     if (command == TomgenCommand.init) {
       final names = <String>['source', 'target', 'model', 'key'];
@@ -128,27 +129,26 @@ typedef TomgenProcessRunner =
 
 /// User-facing command dispatcher for the tomgen executable.
 final class TomgenApp {
+  /// Creates a command runner, using the current directory and standard I/O
+  /// unless replacements are supplied.
   TomgenApp({
-    TomgenGenerator? generator,
-    TomgenInitializer? initializer,
     TomgenProcessRunner? processRunner,
     Directory? workingDirectory,
     StringSink? out,
     StringSink? err,
-  }) : _generator = generator ?? TomgenGenerator(),
-       _initializer = initializer ?? TomgenInitializer(),
-       _processRunner = processRunner ?? _runProcess,
+  }) : _processRunner = processRunner ?? _runProcess,
        _workingDirectory = workingDirectory ?? Directory.current,
        _out = out ?? stdout,
        _err = err ?? stderr;
 
-  final TomgenGenerator _generator;
-  final TomgenInitializer _initializer;
+  final _generator = TomgenGenerator();
+  final _initializer = TomgenInitializer();
   final TomgenProcessRunner _processRunner;
   final Directory _workingDirectory;
   final StringSink _out;
   final StringSink _err;
 
+  /// Runs CLI [arguments] and returns the command or child process exit status.
   Future<int> run(List<String> arguments) async {
     try {
       final invocation = TomgenInvocation.parse(arguments);
@@ -185,6 +185,7 @@ final class TomgenApp {
           _out.writeln('Removed ${result.deleted} tomgen model file(s).');
           return 0;
         case TomgenCommand.build:
+        case TomgenCommand.watch:
           final result = _generator.generate(_workingDirectory);
           _printGeneration(result);
           _out.writeln('Running build_runner...');
@@ -193,7 +194,7 @@ final class TomgenApp {
             <String>[
               'run',
               'build_runner',
-              'build',
+              invocation.command.name,
               ...invocation.forwardedArguments,
             ],
             workingDirectory: result.project.root.path,
@@ -240,6 +241,7 @@ Commands:
   init      Create g.toml and configure the first TOML target.
   generate  Generate annotated Dart model libraries from g.toml.
   build     Generate models, then run dart run build_runner build.
+  watch     Generate models, then run dart run build_runner watch.
   clean     Remove unchanged phase-one files owned by tomgen.
   help      Show this help.
 
@@ -249,4 +251,5 @@ Custom initialization:
 
 Build runner arguments:
   dart run tomgen build -- <build_runner arguments>
+  dart run tomgen watch -- <build_runner arguments>
 ''';
