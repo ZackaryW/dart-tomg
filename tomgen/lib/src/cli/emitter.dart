@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:dart_style/dart_style.dart';
+import 'package:tomg/tomg.dart';
 
 import 'errors.dart';
 import 'schema.dart';
@@ -68,7 +69,7 @@ final class TomgenEmitter {
       buffer.write(' implements Obfuscated<${model}Deobf>');
     }
     buffer.writeln(' {');
-    _emitModelBody(buffer, schema.rootModel);
+    _emitModelBody(buffer, schema.rootModel, schema.salt ?? 0);
     if (obfuscated) {
       buffer.writeln('  @override');
       buffer.writeln('  ${model}Deobf get deobf => ${model}Deobf(this);');
@@ -97,7 +98,7 @@ final class TomgenEmitter {
     buffer.writeln(
       'class ${model.name}${obfuscated ? ' implements Obfuscated<${model.name}Deobf>' : ''} {',
     );
-    _emitModelBody(buffer, model);
+    _emitModelBody(buffer, model, schema.salt ?? 0);
     if (obfuscated) {
       buffer.writeln('  @override');
       buffer.writeln(
@@ -107,7 +108,7 @@ final class TomgenEmitter {
     buffer.writeln('}');
   }
 
-  void _emitModelBody(StringBuffer buffer, TomgenModel model) {
+  void _emitModelBody(StringBuffer buffer, TomgenModel model, int salt) {
     buffer.writeln('  const ${model.name}({');
     for (final field in model.fields) {
       buffer.write('    ');
@@ -115,9 +116,7 @@ final class TomgenEmitter {
       if (field.required) {
         buffer.write('required this.${field.name}');
       } else if (field.hasDefault) {
-        buffer.write(
-          'this.${field.name} = ${_literal(field.defaultValue, field.type)}',
-        );
+        buffer.write('this.${field.name} = ${_defaultLiteral(field, salt)}');
       } else {
         buffer.write('this.${field.name}');
       }
@@ -138,10 +137,11 @@ final class TomgenEmitter {
     );
     for (final field in model.fields) {
       final name = field.name;
+      final receiver = name == 'other' ? 'this.other' : name;
       buffer.write(
         field.type.isList
-            ? ' && tomgEquals($name, other.$name)'
-            : ' && $name == other.$name',
+            ? ' && tomgEquals($receiver, other.$name)'
+            : ' && $receiver == other.$name',
       );
     }
     buffer.writeln(');');
@@ -160,6 +160,26 @@ final class TomgenEmitter {
     buffer.writeln("  String toString() => '${model.name}($fields)';");
   }
 
+  String _defaultLiteral(TomgenField field, int salt) {
+    final value = field.defaultValue;
+    if (!field.obfuscated) return _literal(value, field.type);
+    final encoded = switch (field.type.scalar) {
+      TomgenScalarKind.string => TomgCodec.encodeString(
+        value as String,
+        salt: salt,
+      ),
+      TomgenScalarKind.integer => TomgCodec.encodeInt(value as int, salt: salt),
+      TomgenScalarKind.doubleValue => TomgCodec.encodeDouble(
+        (value as num).toDouble(),
+        salt: salt,
+      ),
+      _ => throw TomgenException(
+        'Unsupported obfuscated default for "${field.name}".',
+      ),
+    };
+    return _literal(encoded, field.type);
+  }
+
   String _literal(Object? value, TomgenType type) {
     if (type.isList) {
       final values = value as List;
@@ -174,7 +194,7 @@ final class TomgenEmitter {
       return '$value.0';
     }
     return switch (value) {
-      String() => jsonEncode(value),
+      String() => jsonEncode(value).replaceAll(r'$', r'\$'),
       double() when value.isFinite => value.toString(),
       double() => throw TomgenException('Non-finite defaults are unsupported.'),
       int() || bool() => value.toString(),

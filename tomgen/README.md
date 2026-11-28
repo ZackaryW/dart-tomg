@@ -507,6 +507,10 @@ codec calls take `salt:` and decoded extensions offer `.decode(salt: ...)`;
 with its effective salt as well. Salt diversifies reversible obfuscation and
 provides no encryption or secret storage.
 
+When two registries in one Dart library share a nested model, its obfuscated
+fields must have the same effective salts in both registries. Use field-level
+overrides or separate model types if the registry salts differ.
+
 ### Choosing and changing salts
 
 Use a stable salt per project or registry when you want different ciphertext
@@ -514,8 +518,8 @@ for otherwise equal configuration. This codec provides no automatic rotation;
 scheduled salt rotation adds no encryption-key protection because the codec
 and its salt material ship with the app.
 
-Changing a salt changes the ciphertext of fields that use it, and changes an
-obfuscated registry key's encoded lookup value. Field-level overrides keep
+Changing a salt can change field ciphertext and encoded registry keys. Short
+strings can have identical ciphertext with different salts. Field-level overrides keep
 their own effective salt when only the registry salt changes. If a change is
 needed, update matching TOML and annotation declarations, regenerate the models
 and registry parts, and release the updated code together.

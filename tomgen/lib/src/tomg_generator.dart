@@ -21,7 +21,7 @@ import 'registry_document.dart';
 ///
 /// See `openspec/changes/add-tomg-generator/specs/toml-codegen/spec.md` and
 /// `.../specs/field-obfuscation/spec.md` for the behavior this implements.
-class TomgGenerator extends GeneratorForAnnotation<TomgRegistry> {
+class TomgGenerator extends Generator {
   static const _obfusChecker = TypeChecker.typeNamed(Obfus);
   static final _digestPattern = RegExp(r'^sha256:[0-9a-f]{64}$');
 
@@ -33,10 +33,33 @@ class TomgGenerator extends GeneratorForAnnotation<TomgRegistry> {
   final Map<String, String> _environment;
 
   @override
-  Future<String> generateForAnnotatedElement(
+  Future<String> generate(LibraryReader library, BuildStep buildStep) async {
+    final companions = <String, ({String registry, String code})>{};
+    final output = StringBuffer();
+    for (final annotated in library.annotatedWith(
+      TypeChecker.typeNamed(TomgRegistry),
+    )) {
+      if (output.isEmpty) {
+        output.writeln('// ignore_for_file: type=lint');
+      }
+      output.writeln();
+      await _writeRegistry(
+        annotated.element,
+        annotated.annotation,
+        buildStep,
+        output,
+        companions,
+      );
+    }
+    return output.toString();
+  }
+
+  Future<void> _writeRegistry(
     Element element,
     ConstantReader annotation,
     BuildStep buildStep,
+    StringBuffer buffer,
+    Map<String, ({String registry, String code})> companions,
   ) async {
     if (element is! ClassElement) {
       throw InvalidGenerationSourceError(
@@ -198,7 +221,6 @@ class TomgGenerator extends GeneratorForAnnotation<TomgRegistry> {
       );
     }
 
-    final buffer = StringBuffer('// ignore_for_file: type=lint\n\n');
     final entries = <String>[];
     final keyTables = <Object?, String>{};
 
@@ -288,35 +310,48 @@ class TomgGenerator extends GeneratorForAnnotation<TomgRegistry> {
     }
     buffer.writeln('};');
 
+    void writeCompanion(
+      ClassElement model,
+      Iterable<FormalParameterElement> params,
+      Map<String, int?> salts,
+    ) {
+      final name = '${model.name}Deobf';
+      final code = _companionFor(
+        model,
+        params,
+        salts,
+        modelInspector: modelInspector,
+      );
+      final previous = companions[name];
+      if (previous == null) {
+        companions[name] = (registry: className, code: code);
+        buffer.writeln();
+        buffer.writeln(code);
+      } else if (previous.code != code) {
+        throw InvalidGenerationSourceError(
+          'Registries "${previous.registry}" and "$className" require different '
+          'definitions of "$name". Use matching effective salts on shared fields '
+          'or separate model types for the two registries.',
+          element: element,
+        );
+      }
+    }
+
     for (final nested in modelInspector.models.where(
       (model) => model.needsCompanion,
     )) {
-      buffer.writeln();
-      buffer.writeln(
-        _companionFor(
-          nested.element,
-          nested.namedParams.values,
-          nested.obfuscatedSalts,
-          modelInspector: modelInspector,
-        ),
+      writeCompanion(
+        nested.element,
+        nested.namedParams.values,
+        nested.obfuscatedSalts,
       );
     }
     if (obfuscatedFields.isNotEmpty ||
         namedParams.values.any(
           (param) => modelInspector.needsCompanionType(param.type),
         )) {
-      buffer.writeln();
-      buffer.writeln(
-        _companionFor(
-          element,
-          namedParams.values,
-          obfuscatedSalts,
-          modelInspector: modelInspector,
-        ),
-      );
+      writeCompanion(element, namedParams.values, obfuscatedSalts);
     }
-
-    return buffer.toString();
   }
 
   Future<String> _readTomlContent({

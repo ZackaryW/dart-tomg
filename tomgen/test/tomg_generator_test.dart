@@ -81,6 +81,63 @@ class Child implements Obfuscated<ChildDeobf> {
     expect(output, isNot(contains('nested-secret')));
   });
 
+  for (final secondSalt in [42, 7]) {
+    test(
+      'two registries sharing a decoded child with second salt $secondSalt',
+      () async {
+        String registry(String name, int salt) =>
+            '''
+@TomgRegistry('config.toml', key: 'id', salt: $salt)
+class $name implements Obfuscated<${name}Deobf> {
+  const $name({required this.id, required this.child});
+  final String id;
+  final Child child;
+  ${name}Deobf get deobf => ${name}Deobf(this);
+}
+''';
+        final result = await testBuilder(
+          builder,
+          _typedAssets(
+            toml: '[one]\nid = "one"\nchild = { token = "sample" }',
+            model:
+                '''
+${registry('First', 42)}
+${registry('Second', secondSalt)}
+class Child implements Obfuscated<ChildDeobf> {
+  const Child({required this.token});
+  @Obfus() final String token;
+  ChildDeobf get deobf => ChildDeobf(this);
+}
+''',
+          ),
+          rootPackage: 'tomgen',
+          generateFor: const {'tomgen|lib/model.dart'},
+          flattenOutput: true,
+        );
+        if (secondSalt == 42) {
+          expect(result.succeeded, isTrue, reason: result.errors.join('\n'));
+          final output = _outputOf(result);
+          expect(RegExp('class ChildDeobf').allMatches(output), hasLength(1));
+          expect(
+            output,
+            allOf(contains('class FirstDeobf'), contains('class SecondDeobf')),
+          );
+        } else {
+          expect(result.succeeded, isFalse);
+          expect(
+            result.errors.join('\n'),
+            allOf(
+              contains('First'),
+              contains('Second'),
+              contains('ChildDeobf'),
+              contains('salts'),
+            ),
+          );
+        }
+      },
+    );
+  }
+
   test('emits transitive and nullable decoded views', () async {
     final result = await testBuilder(
       builder,

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:tomg/tomg.dart';
 import 'package:tomgen/src/cli/config.dart';
 import 'package:tomgen/src/cli/emitter.dart';
 import 'package:tomgen/src/cli/errors.dart';
@@ -55,6 +56,47 @@ id = "two"
     expect(output, isNot(contains('"secret"')));
     expect(_field(schema, 'database').nullable, isTrue);
   });
+
+  test(
+    'encodes obfuscated scalar defaults and qualifies a field named other',
+    () {
+      final schema = _schema(
+        package,
+        toml: '''
+[__tomg]
+obfuscate = ["nested.secret", "count", "rate"]
+salt = 42
+[one]
+id = "one"
+other = ["value"]
+nested = { visible = true }
+''',
+        defaults: '''
+"nested.secret" = "default-text!"
+count = -42
+rate = 1.25
+''',
+      );
+      final output = TomgenEmitter().emit(
+        schema,
+        packageName: 'schema_example',
+      );
+      expect(output, isNot(contains('default-text!')));
+      expect(
+        output,
+        contains(TomgCodec.encodeString('default-text!', salt: 42)),
+      );
+      expect(
+        output,
+        contains('this.count = ${TomgCodec.encodeInt(-42, salt: 42)}'),
+      );
+      expect(
+        output,
+        contains('this.rate = ${TomgCodec.encodeDouble(1.25, salt: 42)}'),
+      );
+      expect(output, contains('tomgEquals(this.other, other.other)'));
+    },
+  );
 
   test('rejects invalid nested obfuscation paths and targets', () {
     for (final path in [
